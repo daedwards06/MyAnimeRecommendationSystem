@@ -49,7 +49,9 @@ Missing titles with 5,000+ members, by start year: 2017: 261, 2018: 384, 2019: 2
   Rejected: Tenrai (same format as Jikan, but its terms ban use of its data to develop ML models
   from 2027-01-01) and AniList (its terms prohibit mass collection).
 - **Cutoffs, both configurable:** 5,000 members; 1,000 for titles that have not aired. On the
-  counts above that is about 2,670 new titles (2,586 plus 87 more upcoming ones).
+  counts above that is about 2,670 new titles (2,586 plus 87 more upcoming ones). A trial merge in
+  Task 1.2 gave 2,860: the table counts by start year, so it misses 179 upcoming titles with no
+  start date, and the listings also hold 7 titles that started in 2011–2016.
 - **Exclusions for new titles:** music videos and Rx-rated titles. Existing rows are not removed.
 - **Models stay frozen.** SVD, item-kNN, the learned reranker, the blend weights, and every
   published evaluation number are out of scope. New titles have no ratings, so they are
@@ -195,25 +197,25 @@ python -m pytest -q tests/test_catalog_merge.py
 
 **Checklist:**
 
-- [ ] `src/data/catalog_merge.py`: a pure function from (current catalog, fetched rows, cutoffs) to
+- [x] `src/data/catalog_merge.py`: a pure function from (current catalog, fetched rows, cutoffs) to
       (new catalog, change report)
-- [ ] Existing titles: update status, episodes, dates, score, rank, popularity, members, and
+- [x] Existing titles: update status, episodes, dates, score, rank, popularity, members, and
       synopsis; keep the stored value when the fetched one is empty
-- [ ] Existing titles: fill `type`, `source_material`, `title_english`, and `poster_url` when the
+- [x] Existing titles: fill `type`, `source_material`, `title_english`, and `poster_url` when the
       stored value is empty (855 rows have no `type`, including Frieren). "Unknown" never replaces
       a known value
-- [ ] Existing titles: `genres`, `themes`, and `demographics` stay as stored. MAL's labels have
+- [x] Existing titles: `genres`, `themes`, and `demographics` stay as stored. MAL's labels have
       changed since, and updating them would change current recommendations (see Phase 5). Rows with
       no title are the exception: Task 3.1 repairs them in full
-- [ ] `producers`, `streaming`, and image columns are never blanked
-- [ ] New titles: apply the cutoffs and exclusions. A title already in the catalog is never removed
+- [x] `producers`, `streaming`, and image columns are never blanked
+- [x] New titles: apply the cutoffs and exclusions. A title already in the catalog is never removed
       for falling below a cutoff
-- [ ] Rx exclusion for new titles uses the Hentai label: rows carry no rating, and MAL often omits it
+- [x] Rx exclusion for new titles uses the Hentai label: rows carry no rating, and MAL often omits it
       for upcoming titles. The two counts matched in both listings checked in Task 0.1
-- [ ] Column names, types, and row order are stable; `anime_id` is unique
-- [ ] Change report: added, updated by field, skipped by reason
-- [ ] Tests cover each rule, plus: merging the same data twice changes nothing
-- [ ] Tests + ruff green
+- [x] Column names, types, and row order are stable; `anime_id` is unique
+- [x] Change report: added, updated by field, skipped by reason
+- [x] Tests cover each rule, plus: merging the same data twice changes nothing
+- [x] Tests + ruff green
 
 ---
 
@@ -283,10 +285,16 @@ git status --short        # Expect: no change under data/ or models/
       for a current or past season it stops the run. A test covers both
 - [ ] List which derived files the app or evaluation scripts read; refresh the ones the app needs
       and leave evaluation inputs untouched
+- [ ] Synopsis guard in `src/data/catalog_merge.py`, with a test: keep the stored synopsis when MAL's
+      is less than half its length, and list those titles in the report. In the Task 1.2 trial this
+      was one title (57066, DanMachi season 5: 730 characters against a 73-character stub)
 - [ ] Validation gates, any failure leaves current files untouched: unique IDs, no blank titles,
       row count never falls, no more than a set share of existing rows changed, field coverage of
       new rows at or above a floor, artifact IDs match the catalog
-- [ ] Writes a Markdown change report
+- [ ] The changed-rows gate ignores score, rank, popularity, and members: in the Task 1.2 trial all
+      1,051 matched titles had a new member count
+- [ ] Writes a Markdown change report with titles, not only IDs. Music and Hentai exclusions are named
+      when they are above the cutoff; other skips are counts by reason (the trial skipped 8,302)
 - [ ] Demo profiles are frozen: a refresh never rebuilds them, and the builder is tested on a small
       fixture instead of the live catalog (G10). The Task 0.2 comparison needs their ratings unchanged
 - [ ] Jikan scripts move to `scripts/archive/`; `make refresh-*` targets and docs updated
@@ -345,11 +353,14 @@ python scripts/refresh_catalog.py --dry-run --from-year 2017
 
 **Checklist:**
 
-- [ ] Count is compared with the table above; a difference over 10% is explained before going on
+- [ ] Count is compared with the 2,860 from the Task 1.2 trial; a difference over 10% is explained
+      before going on
 - [ ] Report lists the 50 largest additions, counts by year and type, and synopsis coverage
 - [ ] `src/data/mal_client.py` gains a lookup of one title by ID, with tests. The listings cannot
       reach the blank rows. Here a 404 means MAL no longer has the title
 - [ ] The 114 blank rows (G4) are looked up. Those MAL still has are repaired; the rest are listed
+- [ ] **Owner:** confirm keeping the 7 titles that started in 2011–2016. They pass the cutoff and are
+      missing from the catalog, so the default is to keep them
 - [ ] **Owner:** confirm the cutoffs, and decide what to do with blank rows that cannot be
       repaired (74 of the 114 have ratings, so removing them is not a cosmetic change)
 - [ ] Tests + ruff green
@@ -376,6 +387,9 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 **Checklist:**
 
+- [ ] Snapshot compared in two steps, so each change in results has a known cause: first with only the
+      updates to existing titles, then with the new titles added. The first step alone fills `type`
+      on about 740 rows and changes about 86 synopses, and both feed the scoring
 - [ ] Comparison reviewed: titles entering each top 20 make sense for the seed. If results look
       wrong, stop and report rather than adjusting ranking weights
 - [ ] Lists of 17–19 titles are expected: banned genres are removed after the list is cut to size
