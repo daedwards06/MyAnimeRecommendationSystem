@@ -29,7 +29,7 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from app.pipeline_runner import build_recommender_engine
+from app.pipeline_runner import RecommenderEngine, build_recommender_engine
 from src.app.artifacts_loader import (
     FAMILY_LABELS,
     build_artifacts,
@@ -86,9 +86,12 @@ class _RssSampler:
         self.peak = max(self.peak, rss)
         self.stages.append((stage, rss))
 
-    def report(self) -> None:
+    def stop(self) -> None:
         self._stop.set()
         self._thread.join()
+
+    def report(self) -> None:
+        self.stop()
         mb = 1024 * 1024
         print("\nMemory (process RSS)")
         for stage, rss in self.stages:
@@ -100,6 +103,86 @@ def _finish(recs: list[dict], ctx: ScoringContext) -> list[dict]:
     recs = finalize_explanation_shares(recs)
     recs = apply_post_filters(recs, ctx)
     return recs[: ctx.top_n]
+
+
+def build_common_context(engine: RecommenderEngine, bundle: dict) -> dict:
+    """ScoringContext fields shared by every query, with the app's default weights and no filters."""
+    models = bundle["models"]
+    return {
+        "metadata": bundle["metadata"],
+        "bundle": bundle,
+        "weights": dict(BALANCED_WEIGHTS),
+        "pop_pct_fn": engine.pop_pct_for_anime_id,
+        "is_in_training_fn": engine.is_in_training,
+        "mf_model": models.get("mf"),
+        "mf_stem": models.get("_mf_stem"),
+        "ranked_hygiene_exclude_ids": build_ranked_candidate_hygiene_exclude_ids(bundle["metadata"]),
+    }
+
+
+def run_seed_query(
+    engine: RecommenderEngine, common: dict, seed_id: int, seed_title: str, top_n: int
+) -> tuple[list[dict], str, bool]:
+    """Seed-based query: same request size as the app with no profile and no filters.
+
+    Returns (recommendations, active scoring path, whether the seed has an item-kNN vector).
+    """
+    # Per-request kNN vectors, built the way app/pipeline_runner.py builds them.
+    seed_knn = engine.knn_scores({seed_id: 1.0}, center=False)
+    recommender, components = engine.for_request(seed_knn)
+    ctx = ScoringContext(
+        **common,
+        recommender=recommender,
+        components=components,
+        seed_ids=[seed_id],
+        seed_titles=[seed_title],
+        top_n=top_n,
+        n_requested=top_n,
+    )
+    result = run_seed_based_pipeline(ctx)
+    recs = _finish(result.ranked_items, ctx)
+    return recs, result.active_scoring_path, seed_knn is not None
+
+
+def run_profile_query(
+    engine: RecommenderEngine, common: dict, profile: dict, top_n: int
+) -> tuple[list[dict], list[str]]:
+    """Personalized query: full strength, no seeds (app requests 10x when a profile is active).
+
+    Returns (recommendations, failures).
+    """
+    failures: list[str] = []
+    embedding = generate_user_embedding(
+        ratings_dict=profile.get("ratings", {}),
+        mf_model=common["mf_model"],
+        method="weighted_average",
+        normalize=True,
+    )
+    if float(np.linalg.norm(embedding)) <= 1e-8:
+        failures.append("profile ratings do not overlap the MF training set (zero embedding)")
+    profile_knn = engine.knn_scores(profile.get("ratings", {}), center=True)
+    if profile_knn is None:
+        failures.append("profile ratings do not overlap the kNN index (no item-kNN vector)")
+    recommender, components = engine.for_request(profile_knn)
+    ctx = ScoringContext(
+        **common,
+        recommender=recommender,
+        components=components,
+        personal_knn_scores=profile_knn,
+        user_embedding=embedding,
+        user_embedding_meta={"mf_stem": common["mf_stem"]},
+        personalization_enabled=True,
+        personalization_strength=1.0,
+        active_profile=profile,
+        watched_ids={int(x) for x in profile.get("watched_ids", [])},
+        top_n=top_n,
+        n_requested=top_n * 10,
+    )
+    result = run_personalized_pipeline(ctx)
+    if result.personalization_blocked_reason:
+        failures.append(f"personalized query blocked: {result.personalization_blocked_reason}")
+    recs = _finish(result.ranked_items, ctx)
+    return recs, failures
 
 
 def main() -> int:
@@ -147,80 +230,27 @@ def _run(sampler: _RssSampler | None) -> int:
     if sampler:
         sampler.mark("engine built")
 
-    hygiene = build_ranked_candidate_hygiene_exclude_ids(metadata)
-    models = bundle["models"]
     if engine.knn_model is None:
         failures.append("kNN model has no item_user_matrix; item-kNN cannot be served")
-    common = {
-        "metadata": metadata,
-        "bundle": bundle,
-        "weights": dict(BALANCED_WEIGHTS),
-        "top_n": TOP_N,
-        "pop_pct_fn": engine.pop_pct_for_anime_id,
-        "is_in_training_fn": engine.is_in_training,
-        "mf_model": models.get("mf"),
-        "mf_stem": models.get("_mf_stem"),
-        "ranked_hygiene_exclude_ids": hygiene,
-    }
+    common = build_common_context(engine, bundle)
 
-    # Seed-based: same request size as the app with no profile and no filters.
-    # Per-request kNN vectors, built the way app/pipeline_runner.py builds them.
     seed_title = titles.get(SEED_ANIME_ID, str(SEED_ANIME_ID))
-    seed_knn = engine.knn_scores({SEED_ANIME_ID: 1.0}, center=False)
-    if seed_knn is None:
+    seed_recs, scoring_path, seed_has_knn = run_seed_query(engine, common, SEED_ANIME_ID, seed_title, TOP_N)
+    if not seed_has_knn:
         failures.append("seed has no item-kNN vector")
-    seed_rec, seed_components = engine.for_request(seed_knn)
-    seed_ctx = ScoringContext(
-        **common,
-        recommender=seed_rec,
-        components=seed_components,
-        seed_ids=[SEED_ANIME_ID],
-        seed_titles=[seed_title],
-        n_requested=TOP_N,
-    )
-    seed_result = run_seed_based_pipeline(seed_ctx)
-    seed_recs = _finish(seed_result.ranked_items, seed_ctx)
-    _print_top(f"Seed-based: {seed_title} ({seed_result.active_scoring_path})", seed_recs, titles)
+    _print_top(f"Seed-based: {seed_title} ({scoring_path})", seed_recs, titles)
     if sampler:
         sampler.mark("seed query done")
     if len(seed_recs) < TOP_N:
         failures.append(f"seed query returned {len(seed_recs)} < {TOP_N} results")
 
-    # Personalized: example profile, full strength, no seeds (app requests 10x when a profile is active).
     # load_profile converts the JSON's string keys to the int anime_ids the MF index uses.
     profile = load_profile(PROFILE_USERNAME)
     if profile is None:
         failures.append(f"profile '{PROFILE_USERNAME}' not found")
         return _report(failures)
-    embedding = generate_user_embedding(
-        ratings_dict=profile.get("ratings", {}),
-        mf_model=models.get("mf"),
-        method="weighted_average",
-        normalize=True,
-    )
-    if float(np.linalg.norm(embedding)) <= 1e-8:
-        failures.append("profile ratings do not overlap the MF training set (zero embedding)")
-    profile_knn = engine.knn_scores(profile.get("ratings", {}), center=True)
-    if profile_knn is None:
-        failures.append("profile ratings do not overlap the kNN index (no item-kNN vector)")
-    pers_rec, pers_components = engine.for_request(profile_knn)
-    pers_ctx = ScoringContext(
-        **common,
-        recommender=pers_rec,
-        components=pers_components,
-        personal_knn_scores=profile_knn,
-        user_embedding=embedding,
-        user_embedding_meta={"mf_stem": models.get("_mf_stem")},
-        personalization_enabled=True,
-        personalization_strength=1.0,
-        active_profile=profile,
-        watched_ids={int(x) for x in profile.get("watched_ids", [])},
-        n_requested=TOP_N * 10,
-    )
-    pers_result = run_personalized_pipeline(pers_ctx)
-    if pers_result.personalization_blocked_reason:
-        failures.append(f"personalized query blocked: {pers_result.personalization_blocked_reason}")
-    pers_recs = _finish(pers_result.ranked_items, pers_ctx)
+    pers_recs, pers_failures = run_profile_query(engine, common, profile, TOP_N)
+    failures += pers_failures
     _print_top(f"Personalized: {profile.get('username')} ({PROFILE_USERNAME}_profile.json)", pers_recs, titles)
     if sampler:
         sampler.mark("personalized query done")

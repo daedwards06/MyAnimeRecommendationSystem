@@ -2,7 +2,7 @@
 
 > Generated: 2026-12-30 | Scope: replace the dead Jikan source, add the missing 2017+ titles, and
 > keep the catalog current automatically
-> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 10 tasks + a deferred list
+> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 11 tasks + a deferred list
 > Owner: data scientist; steps only the owner can do are marked **Owner**
 
 ---
@@ -40,6 +40,8 @@ Missing titles with 5,000+ members, by start year: 2017: 261, 2018: 384, 2019: 2
 | G6 Neural embeddings are not part of the refresh, and the builder refuses to run outside WSL, which includes a GitHub runner. 25 catalog titles have no neural vector | `_is_wsl` in `scripts/build_synopsis_neural_embeddings_artifact.py` |
 | G7 The neural builder calls `astype(str)` before `fillna("")`, so a missing synopsis is embedded as the word "None" instead of the intended zero vector | Same script, "Text policy" block |
 | G8 The refresh retrains collaborative filtering on an unchanged ratings snapshot, and needs `data/raw/rating.csv` (git-ignored, 111 MB), so it cannot run in CI | Steps 3 and 6 of `refresh_catalog.py`; `scripts/build_features.py` |
+| G9 The year filter stops at 2025. Moving its lower end hides every title from 2026 on, and the slider cannot bring them back. 36 catalog titles are affected now; the table above adds about 405 | `year_range` in `app/sidebar.py`; `apply_post_filters` in `src/app/scoring_pipeline.py` |
+| G10 The demo profiles are tested against a rebuild from current member counts, so a refresh can fail the suite | `test_build_is_deterministic_and_matches_committed` in `tests/test_demo_profiles.py` |
 
 ### Decisions taken up front
 
@@ -131,11 +133,11 @@ python scripts/snapshot_recommendations.py --out docs/catalog_refresh/baseline.j
 
 **Checklist:**
 
-- [ ] `scripts/snapshot_recommendations.py`: top 20 for at least 10 fixed seeds and each demo
+- [x] `scripts/snapshot_recommendations.py`: top 20 for at least 10 fixed seeds and each demo
       profile, plus a `--compare` mode reporting overlap and which titles entered or left
-- [ ] Two runs on unchanged data give identical output
-- [ ] Record peak memory and query time in the same file
-- [ ] Tests + ruff green
+- [x] Two runs on unchanged data give identical output
+- [x] Record peak memory and query time in the same file
+- [x] Tests + ruff green
 
 ---
 
@@ -254,6 +256,7 @@ have (G8).
 - `scripts/refresh_catalog.py`, `scripts/build_features.py`, `Makefile`
 - `src/models/data_loader.py`, `src/features/cold_start.py` (consumers of `items.parquet`)
 - `docs/data_catalog.md` § Updating the Catalog
+- `scripts/build_demo_profiles.py`, `tests/test_demo_profiles.py` (G10)
 
 **Validation Commands:**
 
@@ -274,8 +277,41 @@ git status --short        # Expect: no change under data/ or models/
       row count never falls, no more than a set share of existing rows changed, field coverage of
       new rows at or above a floor, artifact IDs match the catalog
 - [ ] Writes a Markdown change report
+- [ ] Demo profiles are frozen: a refresh never rebuilds them, and the builder is tested on a small
+      fixture instead of the live catalog (G10). The Task 0.2 comparison needs their ratings unchanged
 - [ ] Jikan scripts move to `scripts/archive/`; `make refresh-*` targets and docs updated
 - [ ] Tests: a failed gate leaves files unchanged; a dry run writes nothing
+- [ ] Tests + ruff green
+
+---
+
+## Task 2.3: Year Filter Follows the Catalog
+
+**Why:** The filter is fixed at 1960–2025, so it would hide many of the titles the backfill adds
+(G9).
+
+**Preflight Files:**
+
+- `app/sidebar.py`, `app/state.py`, `app/display.py`, `app/pipeline_runner.py` (hardcoded limits)
+- `src/app/scoring_pipeline.py` (`ScoringContext.year_range`, `apply_post_filters`, and the Browse
+  filter)
+
+**Validation Commands:**
+
+```
+python -m pytest -q tests/test_scoring_pipeline.py tests/test_sidebar_modes.py tests/test_app_helpers.py
+```
+
+**Checklist:**
+
+- [ ] The upper limit comes from the latest start year in the catalog, defined in one place; no
+      hardcoded 2025 is left in the year filter
+- [ ] Full range means no filtering; "filters active" checks and the reset use the same limits
+- [ ] With only the lower end moved, titles from 2026 on still appear
+- [ ] Titles with no start date: shown at full range, hidden once the range is narrowed, the same
+      in all three modes
+- [ ] Results at the default range are unchanged: `snapshot_recommendations.py --compare` against a
+      snapshot taken just before this task reports every query identical
 - [ ] Tests + ruff green
 
 ---
@@ -330,6 +366,9 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 - [ ] Comparison reviewed: titles entering each top 20 make sense for the seed. If results look
       wrong, stop and report rather than adjusting ranking weights
+- [ ] Lists of 17–19 titles are expected: banned genres are removed after the list is cut to size
+- [ ] One Piece, Demon Slayer, and Jujutsu Kaisen reviewed separately: they have no ratings data, so
+      they show how new titles behave as seeds
 - [ ] At least 5 new popular titles work as seeds and give sensible results
 - [ ] New titles reach results in all three modes, including titles with no score yet
 - [ ] Peak memory and query time compared with the baseline and with Streamlit Cloud's limit
@@ -407,6 +446,8 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 - **Streaming links for new titles.** MAL does not supply them. Only 15% of current titles have any.
 - **Lower the cutoff to 1,000 members.** About 1,600 more titles, with fewer usable synopses.
 - **Refresh pre-2017 titles.** The same season endpoint covers them; useful for current scores.
+- **Fill short lists.** 9 of the 12 baseline seed queries return 17–19 titles, not 20. Removing banned
+  genres before the cut would fix it, but it changes current results, so keep it out of the backfill.
 - **Newer ratings data.** The only way new titles gain collaborative-filtering signal. It would mean
   retraining and republishing the evaluation, so it needs its own plan.
 
@@ -417,7 +458,7 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 ```
 Phase 0  0.1 access + contract → 0.2 baseline
 Phase 1  1.1 client + normalizer → 1.2 merge rules
-Phase 2  2.1 synopsis artifacts → 2.2 refresh command
+Phase 2  2.1 synopsis artifacts → 2.2 refresh command → 2.3 year filter
 Phase 3  3.1 dry run (owner reviews) → 3.2 backfill
 Phase 4  4.1 workflow → 4.2 docs
 Phase 5  as decided
@@ -430,7 +471,7 @@ finish before 2.1 changes any served artifact.
 
 | Tier | Tasks | Ships as |
 | ---- | ----- | -------- |
-| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 3.1, 3.2 | A current catalog and a refresh command that works |
+| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 2.3, 3.1, 3.2 | A current catalog and a refresh command that works |
 | **Strong** | 4.1, 4.2 | Refreshes arrive as a monthly pull request; docs match reality |
 | **Nice to have** | Phase 5 | Wider coverage and richer fields |
 
