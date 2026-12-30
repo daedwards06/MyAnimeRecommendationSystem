@@ -222,7 +222,9 @@ def validate_synopsis_embeddings_artifact(obj: Any) -> SynopsisEmbeddingsArtifac
         norms = np.linalg.norm(E[: min(256, E.shape[0])], axis=1)
         if not np.isfinite(norms).all():
             raise ValueError("Synopsis embeddings have non-finite values")
-        if float(np.max(np.abs(norms - 1.0))) > 1e-2:
+        # A missing synopsis is a zero vector, so only non-zero rows must be unit length.
+        nonzero = norms > 1e-6
+        if np.any(nonzero) and float(np.max(np.abs(norms[nonzero] - 1.0))) > 1e-2:
             raise ValueError("Synopsis embeddings are expected to be L2-normalized")
 
     return obj

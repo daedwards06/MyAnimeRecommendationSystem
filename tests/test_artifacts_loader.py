@@ -633,3 +633,33 @@ def test_expected_family_notice_silent_when_all_loaded():
     with patch.object(display.st, "warning") as warn:
         display.render_artifact_notice(report)
     warn.assert_not_called()
+
+
+@pytest.mark.parametrize("missing", [None, float("nan"), pd.NA, ""])
+def test_missing_synopsis_gives_an_empty_snippet(missing):
+    """astype(str) used to turn a missing synopsis into the word "None"."""
+    from src.app.artifacts_loader import _prune_metadata
+
+    df = pd.DataFrame({"anime_id": [1, 2], "synopsis": pd.Series([missing, "x" * 300], dtype=object)})
+
+    snippets = _prune_metadata(df)["synopsis_snippet"].tolist()
+
+    assert snippets == ["", "x" * 240 + "…"]
+
+
+def test_real_synopsis_artifacts_cover_the_catalog():
+    """Every catalog ID has a row in all three synopsis artifacts (skips without LFS objects)."""
+    from src.data.synopsis_artifacts import SYNOPSIS_FAMILIES, family_paths, missing_catalog_ids
+    from src.models.constants import MODELS_DIR
+
+    catalog = MODELS_DIR.parent / "data" / "processed" / "anime_metadata.parquet"
+    paths = [p for family in SYNOPSIS_FAMILIES for p in family_paths(MODELS_DIR, family)]
+    if not paths or not catalog.exists():
+        pytest.skip("No synopsis artifacts present")
+    if any(p.read_bytes()[:40].startswith(b"version https://git-lfs") for p in paths):
+        pytest.skip("Synopsis artifacts are LFS pointers")
+
+    assert len(paths) == len(SYNOPSIS_FAMILIES)
+    ids = pd.read_parquet(catalog, columns=["anime_id"])["anime_id"]
+    for path in paths:
+        assert missing_catalog_ids(joblib.load(path), ids) == [], path.name

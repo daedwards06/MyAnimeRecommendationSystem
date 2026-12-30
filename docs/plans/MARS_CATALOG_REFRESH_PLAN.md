@@ -2,7 +2,7 @@
 
 > Generated: 2026-12-30 | Scope: replace the dead Jikan source, add the missing 2017+ titles, and
 > keep the catalog current automatically
-> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 11 tasks + a deferred list
+> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 12 tasks + a deferred list
 > Owner: data scientist; steps only the owner can do are marked **Owner**
 
 ---
@@ -38,7 +38,7 @@ Missing titles with 5,000+ members, by start year: 2017: 261, 2018: 384, 2019: 2
 | G4 A 404 is stored as an empty row. 114 catalog rows have no title; 74 of those have ratings | `fetch_json` returns `{"data": {}}`, which is normalized and appended |
 | G5 A refresh leaves two stems for each synopsis family. Neither has a preferred stem, so the loader treats the choice as ambiguous and does not load the family | `_OPTIONAL_FAMILIES` and `_alias_optional_family` in `src/app/artifacts_loader.py` |
 | G6 Neural embeddings are not part of the refresh, and the builder refuses to run outside WSL, which includes a GitHub runner. 25 catalog titles have no neural vector | `_is_wsl` in `scripts/build_synopsis_neural_embeddings_artifact.py` |
-| G7 The neural builder calls `astype(str)` before `fillna("")`, so a missing synopsis is embedded as the word "None" instead of the intended zero vector | Same script, "Text policy" block |
+| G7 The neural builder calls `astype(str)` before `fillna("")`, so a missing synopsis is embedded as the word "None" instead of the intended zero vector. This happens under the pinned pandas 2.2.2; the served artifact was built with pandas 3 and never had it | Same script, "Text policy" block |
 | G8 The refresh retrains collaborative filtering on an unchanged ratings snapshot, and needs `data/raw/rating.csv` (git-ignored, 111 MB), so it cannot run in CI | Steps 3 and 6 of `refresh_catalog.py`; `scripts/build_features.py` |
 | G9 The year filter stops at 2025. Moving its lower end hides every title from 2026 on, and the slider cannot bring them back. 36 catalog titles are affected now; the table above adds about 405 | `year_range` in `app/sidebar.py`; `apply_post_filters` in `src/app/scoring_pipeline.py` |
 | G10 The demo profiles are tested against a rebuild from current member counts, so a refresh can fail the suite | `test_build_is_deterministic_and_matches_committed` in `tests/test_demo_profiles.py` |
@@ -243,16 +243,19 @@ python scripts/smoke_artifacts.py
 
 **Checklist:**
 
-- [ ] Neural builder runs on any Linux machine; Windows stays blocked
-- [ ] A missing synopsis produces a zero vector; a test covers `None`, `NaN`, and an empty string
-- [ ] Check the TF-IDF and SVD builders and the loader's `synopsis_snippet` for the same "None"
-      problem, and fix any that have it
-- [ ] Neural builder reuses stored vectors for unchanged text and encodes only new or changed
+- [x] Neural builder runs on any Linux machine; Windows stays blocked
+- [x] A missing synopsis produces a zero vector; a test covers `None`, `NaN`, and an empty string
+- [x] Check the TF-IDF and SVD builders and the loader's `synopsis_snippet` for the same "None"
+      problem, and fix any that have it. Only the snippet had it. The SVD validator had a related
+      fault, now fixed: it rejected any zero vector among the first 256 rows
+- [x] Neural builder reuses stored vectors for unchanged text and encodes only new or changed
       synopses. Reuse requires the same model and preprocessing; record a text hash per title
-- [ ] One stem per family after a rebuild: the new artifact replaces the old one only after it
+- [x] One stem per family after a rebuild: the new artifact replaces the old one only after it
       validates
-- [ ] Every catalog ID is present in all three synopsis artifacts, enforced by a check
-- [ ] Tests + ruff green
+- [x] Every catalog ID is present in all three synopsis artifacts, enforced by a check. The
+      neural artifact was rebuilt to add the 25 missing titles; the 13,037 existing vectors match the
+      old ones apart from float rounding
+- [x] Tests + ruff green
 
 ---
 
@@ -267,6 +270,8 @@ have (G8).
 - `src/models/data_loader.py`, `src/features/cold_start.py` (consumers of `items.parquet`)
 - `docs/data_catalog.md` § Updating the Catalog
 - `scripts/build_demo_profiles.py`, `tests/test_demo_profiles.py` (G10)
+- `src/data/synopsis_artifacts.py`, `scripts/build_synopsis_neural_embeddings_artifact.py`,
+  `requirements-wsl-neural.txt`
 
 **Validation Commands:**
 
@@ -279,6 +284,17 @@ git status --short        # Expect: no change under data/ or models/
 
 - [ ] Steps: fetch → merge → content artifacts → validate → swap in. No collaborative filtering
       retraining and no dependency on `data/raw/rating.csv`
+- [ ] A full refresh runs on Linux (WSL2 or CI), because the neural builder refuses Windows. On Windows
+      it stops before fetching and says why; `--dry-run` builds no artifacts and works on both
+- [ ] `requirements-wsl-neural.txt` covers the whole refresh: add `httpx` and `scikit-learn==1.5.2`.
+      Unpinned, WSL installed 1.10.0, and the TF-IDF artifact holds a pickled scikit-learn object. Check
+      that artifacts built there load in the Windows environment
+- [ ] Vector reuse survives staging: the neural builder looks for stored vectors in the folder it writes
+      to, so an empty staging folder would encode everything. A test covers it
+- [ ] The catalog and all three artifacts swap in together. `publish_artifact` swaps one family at a
+      time, which is not enough on its own
+- [ ] Synopsis artifacts are rebuilt only when a title ID or synopsis changed. The builders write a new
+      timestamped file even when nothing did, which would add LFS storage every month
 - [ ] Options: `--dry-run`, `--seasons N`, `--from-year Y`, `--min-members`,
       `--min-members-upcoming`. The default covers the last 8 seasons plus upcoming titles
 - [ ] A 404 (`MalNotFoundError`) means "nothing listed yet" only for a season that has not started;
@@ -334,6 +350,40 @@ python -m pytest -q tests/test_scoring_pipeline.py tests/test_sidebar_modes.py t
 
 ---
 
+## Task 2.4: Weak Matches Among New Titles
+
+**Why:** Task 2.1 gave 25 titles their first neural vectors, and one of them (61942, *My Hero
+Academia: Vigilantes* Season 2) went to #5 for Cowboy Bebop. The backfill adds about 2,860 titles that
+also have no ratings, so the cause should be known, and a limit agreed, before it runs.
+
+**Preflight Files:**
+
+- `src/app/scoring_pipeline.py`, `src/app/stage2_overrides.py` (bonuses for titles with no ratings)
+- `src/app/synopsis_neural_embeddings.py` (`SYNOPSIS_NEURAL_COLD_START_COEF` and thresholds)
+- `docs/catalog_refresh/baseline.json`
+
+**Validation Commands:**
+
+```
+python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseline.json
+# Expect: only the three entries from Task 2.1; this task changes no results
+```
+
+**Checklist:**
+
+- [ ] Score of 61942 for the Cowboy Bebop seed broken down by component, beside the titles ranked
+      around it; the component that lifts it is named
+- [ ] The same breakdown for 54863 (Cowboy Bebop) and 56009 (One Piece), to tell a pattern from a
+      single case
+- [ ] Findings recorded in `docs/decisions.md`. No weight, threshold, or ranking code changes here
+- [ ] **Owner:** set the limit for Task 3.2 in advance, such as the most new titles allowed in one top
+      20 before the backfill stops
+- [ ] **Owner:** if the cause is the ranking itself, decide whether to fix it first. The weights are
+      frozen in this plan, so a fix needs its own task
+- [ ] Tests + ruff green
+
+---
+
 # Phase 3 — Backfill
 
 ## Task 3.1: Dry Run and Owner Review
@@ -361,7 +411,8 @@ python scripts/refresh_catalog.py --dry-run --from-year 2017
 - [ ] The 114 blank rows (G4) are looked up. Those MAL still has are repaired; the rest are listed
 - [ ] **Owner:** confirm keeping the 7 titles that started in 2011–2016. They pass the cutoff and are
       missing from the catalog, so the default is to keep them
-- [ ] **Owner:** confirm the cutoffs, and decide what to do with blank rows that cannot be
+- [ ] **Owner:** confirm the cutoffs, using the Task 2.4 findings, and decide what to do with
+      blank rows that cannot be
       repaired (74 of the 114 have ratings, so removing them is not a cosmetic change)
 - [ ] Tests + ruff green
 
@@ -377,7 +428,7 @@ python scripts/refresh_catalog.py --dry-run --from-year 2017
 - `src/app/constants.py` (quality factor and cold-start thresholds)
 - `tests/test_published_numbers.py`
 
-**Validation Commands:**
+**Validation Commands:** the first runs in WSL2, the others on Windows.
 
 ```
 python scripts/refresh_catalog.py --from-year 2017
@@ -387,9 +438,13 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 **Checklist:**
 
+- [ ] **Owner:** set `MAL_CLIENT_ID` in WSL; it was not visible to a WSL login shell on 2026-12-30
 - [ ] Snapshot compared in two steps, so each change in results has a known cause: first with only the
       updates to existing titles, then with the new titles added. The first step alone fills `type`
-      on about 740 rows and changes about 86 synopses, and both feed the scoring
+      on about 740 rows and changes about 86 synopses, and both feed the scoring. Three
+      entries already differ from the baseline because of Task 2.1: 61942 and 54863 entered
+      `cowboy_bebop`, and 56009 entered `one_piece`
+- [ ] New titles in each top 20 stay within the limit set in Task 2.4
 - [ ] Comparison reviewed: titles entering each top 20 make sense for the seed. If results look
       wrong, stop and report rather than adjusting ranking weights
 - [ ] Lists of 17–19 titles are expected: banned genres are removed after the list is cut to size
@@ -430,7 +485,8 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
       input; one run at a time; minimum permissions
 - [ ] **Owner:** add the `MAL_CLIENT_ID` repository secret, and allow GitHub Actions to create pull
       requests (Settings → Actions → General)
-- [ ] CPU-only torch, with the embedding model and LFS objects cached
+- [ ] CPU-only torch, with the embedding model and LFS objects cached. Set `OMP_NUM_THREADS` to the
+      runner's core count: the builder defaults to one thread, and a full encode took 9 minutes on six
 - [ ] Tests, lint, and the smoke check run inside this workflow: a pull request opened with the
       default token does not trigger the CI workflow
 - [ ] Opens or updates a single pull request containing the change report. Never pushes to main
@@ -460,6 +516,8 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 
 - [ ] Source, terms, attribution, and refresh schedule updated; Jikan described as the original,
       discontinued source
+- [ ] `docs/DEPLOYMENT.md` names artifact families, not timestamped filenames, which every refresh would
+      make outdated
 - [ ] Runbook: review and merge a refresh, run one by hand, add a new label, roll one back
 - [ ] Model card: titles added after the ratings snapshot are recommended from content only
 - [ ] `docs/decisions.md`: closing entry with the measured before and after
@@ -486,20 +544,20 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 ```
 Phase 0  0.1 access + contract → 0.2 baseline
 Phase 1  1.1 client + normalizer → 1.2 merge rules
-Phase 2  2.1 synopsis artifacts → 2.2 refresh command → 2.3 year filter
+Phase 2  2.1 synopsis artifacts → 2.2 refresh command → 2.3 year filter → 2.4 weak matches
 Phase 3  3.1 dry run (owner reviews) → 3.2 backfill
 Phase 4  4.1 workflow → 4.2 docs
 Phase 5  as decided
 ```
 
 0.1 blocks 1.1. 0.2 and 2.1 do not need the client ID and can start while it is pending; 0.2 must
-finish before 2.1 changes any served artifact.
+finish before 2.1 changes any served artifact. 2.4 comes before 3.1 because it could change the cutoff.
 
 ## Cut Line
 
 | Tier | Tasks | Ships as |
 | ---- | ----- | -------- |
-| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 2.3, 3.1, 3.2 | A current catalog and a refresh command that works |
+| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 2.3, 2.4, 3.1, 3.2 | A current catalog and a refresh command that works |
 | **Strong** | 4.1, 4.2 | Refreshes arrive as a monthly pull request; docs match reality |
 | **Nice to have** | Phase 5 | Wider coverage and richer fields |
 

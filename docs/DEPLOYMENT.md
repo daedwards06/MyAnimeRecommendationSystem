@@ -32,7 +32,7 @@ Ensure the following files/folders are in your repository:
 │   ├── item_knn_sklearn_v2025.11.21_202756.joblib     (~181 MB)
 │   ├── synopsis_tfidf_v2026.03.14_001647.joblib       (~5 MB)
 │   ├── synopsis_embeddings_v2026.03.14_001718.joblib  (~12 MB)
-│   └── synopsis_neural_embeddings_v2026.01.31_235728.joblib (~17 MB)
+│   └── synopsis_neural_embeddings_v2026.12.30_212919.joblib (~18 MB)
 ├── src/
 │   └── app/
 │       ├── artifacts_loader.py
@@ -349,7 +349,7 @@ To add newly released anime to the deployed app:
    ```
 3. Streamlit Cloud auto-deploys on push.
 
-> **Note:** The `sentence-transformers` package is only needed for offline neural embedding builds (WSL2). The production `requirements.txt` excludes it — `build_features.py` skips embeddings gracefully when it's not installed.
+> **Note:** The `sentence-transformers` package is only needed for offline neural embedding builds (Linux, or WSL2 on Windows). The production `requirements.txt` excludes it — `build_features.py` skips embeddings gracefully when it's not installed.
 
 ## Rollback on Errors
 

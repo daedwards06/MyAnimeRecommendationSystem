@@ -104,7 +104,7 @@ This catalog documents all data assets used in the anime recommendation system, 
 2. `scripts/discover_new_ids.py` discovers post-snapshot MAL IDs from Jikan seasonal/top endpoints.
 3. `scripts/fetch_jikan.py` fetches metadata → `data/raw/jikan/*.json` → appended to `anime_metadata.parquet`.
 4. `scripts/build_features.py` cleans interactions, builds multi-hot, TF-IDF, popularity/recency signals, cold-start flags, and user features → `data/processed/`. Embeddings generation is skipped gracefully when `sentence-transformers` is not installed.
-5. `scripts/build_synopsis_tfidf_artifact.py` and `scripts/build_synopsis_embeddings_artifact.py` produce versioned `.joblib` similarity artifacts in `models/`.
+5. `scripts/build_synopsis_tfidf_artifact.py` and `scripts/build_synopsis_embeddings_artifact.py` produce versioned `.joblib` similarity artifacts in `models/`. `scripts/build_synopsis_neural_embeddings_artifact.py` does the same for the neural embeddings; it runs on Linux only (WSL2 on Windows, with `requirements-wsl-neural.txt`) and encodes only new or changed synopses. Each builder replaces its previous artifact once the new one validates and covers every catalog ID.
 6. `scripts/save_artifacts.py` retrains kNN + FunkSVD CF models → `models/`.
    `--split train` instead fits on the train split only → `experiments/artifacts/`,
    which is what offline evaluation scores (the `models/` artifacts have seen the

@@ -208,14 +208,14 @@ def _prune_metadata(df: pd.DataFrame) -> pd.DataFrame:
         snippet = None
         for c in synopsis_candidates:
             if c in work.columns:
-                snippet = work[c].astype(str)
+                snippet = work[c]
                 break
         if snippet is None:
             work["synopsis_snippet"] = ""
         else:
             def _truncate(s: object) -> str:
                 if not isinstance(s, str):
-                    s = str(s) if s is not None and not (isinstance(s, float) and np.isnan(s)) else ""
+                    return ""
                 return (s[:240] + "…") if len(s) > 240 else s
 
             work["synopsis_snippet"] = snippet.apply(_truncate)

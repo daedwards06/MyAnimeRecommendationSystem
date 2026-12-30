@@ -11,8 +11,8 @@ Run:
 --profile-memory samples the process RSS (psutil) every 20 ms and prints it after each stage
 plus the peak, i.e. what the app process needs to load the bundle and serve its first queries.
 
-Exit code is non-zero when an expected family (EXPECTED_MODEL_FAMILIES) did not load, or
-when either query returns fewer than TOP_N results.
+Exit code is non-zero when an expected family (EXPECTED_MODEL_FAMILIES) did not load, when
+a synopsis artifact lacks a catalog title, or when either query returns fewer than TOP_N results.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from src.app.scoring_pipeline import (
     run_personalized_pipeline,
     run_seed_based_pipeline,
 )
+from src.data.synopsis_artifacts import SYNOPSIS_FAMILIES, missing_catalog_ids
 from src.data.user_profiles import load_profile
 from src.models.user_embedding import generate_user_embedding
 
@@ -222,6 +223,12 @@ def _run(sampler: _RssSampler | None) -> int:
         failures.append(f"expected model family not loaded: {FAMILY_LABELS.get(family, family)}")
 
     metadata = bundle["metadata"]
+    for family in SYNOPSIS_FAMILIES:
+        if family in bundle["models"]:
+            missing = missing_catalog_ids(bundle["models"][family], metadata["anime_id"])
+            print(f"  {FAMILY_LABELS[family]:<28} covers {len(metadata) - len(missing)} of {len(metadata)} titles")
+            if missing:
+                failures.append(f"{FAMILY_LABELS[family]}: {len(missing)} catalog title(s) missing, e.g. {missing[:5]}")
     titles = dict(zip(metadata["anime_id"].astype(int), metadata["title_display"].astype(str), strict=False))
     engine = build_recommender_engine(bundle)
     if engine.recommender is None or engine.components is None:

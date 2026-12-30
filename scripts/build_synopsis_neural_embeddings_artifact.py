@@ -1,14 +1,18 @@
-"""WSL2-only: build a Phase 5 neural synopsis embeddings artifact.
+"""Linux-only: build the neural synopsis embeddings artifact.
 
 Reads:
   - data/processed/anime_metadata.parquet
 
 Writes:
   - models/synopsis_neural_embeddings_<version>.joblib
-  - updates data/processed/artifacts_manifest.json (non-destructive append)
+    (replaces the previous one once the new file validates)
+  - the synopsis_neural_embeddings entry of data/processed/artifacts_manifest.json
 
-This script is intended to be run inside WSL2 (Ubuntu). It uses
-sentence-transformers + torch for offline embedding computation.
+Runs on any Linux machine (WSL2, a CI runner) with requirements-wsl-neural.txt installed.
+Windows is blocked so that its environment stays torch-free, like the deployed app's.
+
+Vectors are reused from the current artifact when a title's preprocessed text is unchanged and
+the model and preprocessing match; only the rest is encoded. --full encodes everything.
 
 Determinism:
   - Stable iteration order by anime_id (mergesort)
@@ -16,7 +20,7 @@ Determinism:
   - Fixed preprocessing/truncation
   - CPU inference only
 
-Usage (WSL2):
+Usage:
   python scripts/build_synopsis_neural_embeddings_artifact.py
 
 Options:
@@ -27,40 +31,42 @@ Options:
   --model-name sentence-transformers/all-MiniLM-L6-v2
   --batch-size 64
   --max-chars 512
+  --full
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
-def _utc_suffix() -> str:
-    return datetime.now(timezone.utc).strftime("v%Y.%m.%d_%H%M%S")
+from src.app.synopsis_neural_embeddings import (
+    SynopsisNeuralEmbeddingsArtifact,
+    build_artifact_from_embeddings,
+    validate_synopsis_neural_embeddings_artifact,
+)
+from src.data.synopsis_artifacts import family_paths, publish_artifact
 
 
-def _is_wsl() -> bool:
-    # Conservative: allow WSL1/WSL2.
-    if os.name == "nt":
-        return False
-    if os.environ.get("WSL_DISTRO_NAME"):
-        return True
-    try:
-        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower()
-    except Exception:
-        return False
+def _is_supported_platform() -> bool:
+    return sys.platform.startswith("linux")
 
 
 def parse_args() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="Build synopsis neural embeddings artifact (WSL2-only)")
+    ap = argparse.ArgumentParser(description="Build synopsis neural embeddings artifact (Linux-only)")
     ap.add_argument("--metadata-path", type=Path, default=Path("data/processed/anime_metadata.parquet"))
     ap.add_argument("--models-dir", type=Path, default=Path("models"))
     ap.add_argument("--manifest-path", type=Path, default=Path("data/processed/artifacts_manifest.json"))
@@ -68,26 +74,78 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--model-name", type=str, default="sentence-transformers/all-MiniLM-L6-v2")
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--max-chars", type=int, default=512)
+    ap.add_argument("--full", action="store_true", help="encode every synopsis, reusing nothing")
     return ap.parse_args()
 
 
-def _normalize_ws(text: str) -> str:
-    # Collapse any whitespace to single spaces.
-    return " ".join(str(text or "").split()).strip()
+def prepare_text(value: Any, *, max_chars: int, suffix: str = "…") -> str:
+    """The text that gets encoded; "" for a missing synopsis (None, NaN, or blank)."""
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    return text[:max_chars] + suffix if len(text) > max_chars else text
 
 
-def _truncate(text: str, *, max_chars: int, suffix: str = "…") -> str:
-    s = str(text or "")
-    if len(s) > int(max_chars):
-        return s[: int(max_chars)] + str(suffix)
-    return s
+def text_hash(text: str) -> bytes:
+    return sha256(text.encode("utf-8")).hexdigest().encode("ascii") if text else b""
+
+
+def embed_texts(
+    texts: list[str],
+    *,
+    encode: Callable[[list[str]], np.ndarray],
+    previous: SynopsisNeuralEmbeddingsArtifact | None,
+    model_name: str,
+    preprocessing: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """Return (embeddings, text hashes, number of texts encoded). Empty texts get zero vectors."""
+    hashes = np.array([text_hash(t) for t in texts], dtype="S64")
+
+    stored: dict[bytes, np.ndarray] = {}
+    if (
+        previous is not None
+        and previous.text_hashes is not None
+        and previous.model_name == model_name
+        and previous.text_preprocessing == preprocessing
+    ):
+        stored = dict(zip(previous.text_hashes.tolist(), previous.embeddings, strict=True))
+
+    to_encode = [i for i, t in enumerate(texts) if t and hashes[i] not in stored]
+    if to_encode:
+        encoded = np.asarray(encode([texts[i] for i in to_encode]), dtype=np.float32)
+        dim = int(encoded.shape[1])
+        if stored and previous is not None and dim != previous.dim:
+            raise RuntimeError(f"Model gives {dim} dimensions but the stored vectors have {previous.dim}")
+    elif stored and previous is not None:
+        dim = previous.dim
+    else:
+        raise ValueError("No non-empty synopses to embed")
+
+    embeddings = np.zeros((len(texts), dim), dtype=np.float32)
+    for i, t in enumerate(texts):
+        if t and hashes[i] in stored:
+            embeddings[i] = stored[hashes[i]]
+    if to_encode:
+        embeddings[to_encode] = encoded
+    return embeddings, hashes, len(to_encode)
+
+
+def _load_previous(models_dir: Path, family: str) -> SynopsisNeuralEmbeddingsArtifact | None:
+    import joblib
+
+    paths = family_paths(models_dir, family)
+    return validate_synopsis_neural_embeddings_artifact(joblib.load(paths[-1])) if paths else None
+
+
+def _library_versions() -> dict[str, str]:
+    from importlib.metadata import version
+
+    return {n: version(n) for n in ("numpy", "pandas", "sentence-transformers", "transformers", "torch")}
 
 
 def main() -> None:
-    if not _is_wsl():
-        raise RuntimeError(
-            "This builder is WSL-only. Run it inside WSL2 (Ubuntu) so Windows runtime remains torch-free."
-        )
+    if not _is_supported_platform():
+        raise RuntimeError("This builder runs on Linux only (on Windows, use WSL2), so Windows stays torch-free.")
 
     # Keep tokenizers/threads deterministic-ish.
     os.environ.setdefault("PYTHONHASHSEED", "0")
@@ -100,142 +158,56 @@ def main() -> None:
     if not meta_path.exists():
         raise FileNotFoundError(f"Metadata parquet not found: {meta_path}")
 
-    import numpy as np
-    import pandas as pd
-    import joblib
-
-    # Heavy deps are imported only in this WSL2 builder.
-    import torch  # type: ignore
-    from sentence_transformers import SentenceTransformer  # type: ignore
-
-    from src.app.synopsis_neural_embeddings import build_artifact_from_embeddings
-
-    torch.manual_seed(0)
-    try:
-        torch.use_deterministic_algorithms(True)
-    except Exception:
-        pass
-
     print(f"[load] {meta_path}")
-    meta = pd.read_parquet(meta_path)
-    print(f"[info] metadata shape: {meta.shape}")
-
-    if "anime_id" not in meta.columns:
-        raise ValueError("Metadata parquet is missing required column: anime_id")
-
-    work = meta.copy()
-    work["anime_id"] = pd.to_numeric(work["anime_id"], errors="coerce").astype("Int64")
-    work = work.dropna(subset=["anime_id"]).copy()
-    work["anime_id"] = work["anime_id"].astype(int)
-    work = work.sort_values("anime_id", kind="mergesort")
-
-    # Text policy: synopsis only.
-    syn = work.get("synopsis")
-    if syn is None:
-        work["_synopsis_text"] = ""
-    else:
-        work["_synopsis_text"] = syn.astype(str).fillna("")
+    meta = pd.read_parquet(meta_path, columns=["anime_id", "synopsis"]).sort_values("anime_id", kind="mergesort")
+    print(f"[info] titles: {len(meta)}")
 
     max_chars = int(args.max_chars)
-    texts_raw = work["_synopsis_text"].tolist()
-
-    texts: list[str] = []
-    has_text_mask: list[bool] = []
-    for t in texts_raw:
-        s = _normalize_ws(t)
-        if not s:
-            texts.append("")
-            has_text_mask.append(False)
-        else:
-            texts.append(_truncate(s, max_chars=max_chars))
-            has_text_mask.append(True)
-
+    texts = [prepare_text(s, max_chars=max_chars) for s in meta["synopsis"]]
+    preprocessing = {
+        "whitespace_collapse": True,
+        "strip": True,
+        "truncate": {"max_chars": max_chars, "suffix": "…"},
+        "missing_synopsis": "zero_vector",
+        "text_field": "synopsis",
+    }
     model_name = str(args.model_name)
-    print(f"[model] loading: {model_name} (cpu)")
-    model = SentenceTransformer(model_name, device="cpu")
 
-    # Encode only non-empty docs; missing synopsis becomes a deterministic zero vector.
-    nonempty_idx = [i for i, ok in enumerate(has_text_mask) if ok]
-    print(f"[encode] non-empty synopses: {len(nonempty_idx)} / {len(texts)}")
+    def encode(batch: list[str]) -> np.ndarray:
+        import torch  # type: ignore
+        from sentence_transformers import SentenceTransformer  # type: ignore
 
-    # Determine embedding dim via a tiny encode.
-    probe = model.encode(["probe"], convert_to_numpy=True, normalize_embeddings=True)
-    dim = int(probe.shape[1])
-
-    E = np.zeros((len(texts), dim), dtype=np.float32)
-    if nonempty_idx:
-        batch_texts = [texts[i] for i in nonempty_idx]
-        emb = model.encode(
-            batch_texts,
+        torch.manual_seed(0)
+        torch.use_deterministic_algorithms(True)
+        print(f"[model] loading: {model_name} (cpu)")
+        return SentenceTransformer(model_name, device="cpu").encode(
+            batch,
             batch_size=int(args.batch_size),
             convert_to_numpy=True,
             normalize_embeddings=True,
             show_progress_bar=True,
-        ).astype(np.float32, copy=False)
-        if emb.shape[1] != dim:
-            raise RuntimeError(f"Unexpected embedding dim {emb.shape[1]} (expected {dim})")
-        for j, i in enumerate(nonempty_idx):
-            E[int(i)] = emb[int(j)]
+        )
 
-    anime_ids = work["anime_id"].to_numpy(dtype=np.int64, copy=True)
-
-    # Version capture (best-effort; do not fail build if missing).
-    versions: dict[str, str] = {
-        "numpy": getattr(np, "__version__", ""),
-        "pandas": getattr(pd, "__version__", ""),
-    }
-    try:
-        import sentence_transformers  # type: ignore
-
-        versions["sentence-transformers"] = getattr(sentence_transformers, "__version__", "")
-    except Exception:
-        versions["sentence-transformers"] = ""
-    try:
-        import transformers  # type: ignore
-
-        versions["transformers"] = getattr(transformers, "__version__", "")
-    except Exception:
-        versions["transformers"] = ""
-    try:
-        versions["torch"] = getattr(torch, "__version__", "")
-    except Exception:
-        versions["torch"] = ""
-
-    preprocessing = {
-        "whitespace_collapse": True,
-        "strip": True,
-        "truncate": {"max_chars": int(max_chars), "suffix": "…"},
-        "missing_synopsis": "zero_vector",
-        "text_field": "synopsis",
-    }
-
-    print("[build] artifact")
-    artifact = build_artifact_from_embeddings(
-        anime_ids=anime_ids,
-        embeddings=E,
+    embeddings, hashes, n_encoded = embed_texts(
+        texts,
+        encode=encode,
+        previous=None if args.full else _load_previous(args.models_dir, args.out_stem),
         model_name=model_name,
-        model_library_versions=versions,
+        preprocessing=preprocessing,
+    )
+    n_text = sum(1 for t in texts if t)
+    print(f"[encode] encoded {n_encoded}, reused {n_text - n_encoded}, missing synopsis {len(texts) - n_text}")
+
+    artifact = build_artifact_from_embeddings(
+        anime_ids=meta["anime_id"].to_numpy(dtype=np.int64, copy=True),
+        embeddings=embeddings,
+        model_name=model_name,
+        model_library_versions=_library_versions(),
         text_preprocessing=preprocessing,
+        text_hashes=hashes,
     )
 
-    args.models_dir.mkdir(parents=True, exist_ok=True)
-    version = _utc_suffix()
-    out_path = args.models_dir / f"{args.out_stem}_{version}.joblib"
-
-    joblib.dump(artifact, out_path, compress=3)
-    print(f"[save] {out_path} (dim={artifact.dim}, items={len(artifact.anime_ids)})")
-
-    # Non-destructive manifest update.
-    manifest_path: Path = args.manifest_path
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:
-        manifest = {}
-
     entry = {
-        "stem": out_path.stem,
-        "path": str(out_path.as_posix()),
         "created_utc": artifact.created_utc,
         "schema": artifact.schema,
         "model_name": artifact.model_name,
@@ -248,10 +220,17 @@ def main() -> None:
         "anime_ids_hash": artifact.anime_ids_hash,
         "build_timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-
-    manifest.setdefault("synopsis_neural_embeddings", []).append(entry)
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(f"[manifest] updated: {manifest_path}")
+    out_path = publish_artifact(
+        artifact,
+        family=args.out_stem,
+        models_dir=args.models_dir,
+        manifest_path=args.manifest_path,
+        manifest_entry=entry,
+        catalog_ids=meta["anime_id"],
+        validate=validate_synopsis_neural_embeddings_artifact,
+    )
+    print(f"[save] {out_path} (dim={artifact.dim}, items={len(artifact.anime_ids)})")
+    print(f"[manifest] updated: {args.manifest_path}")
 
 
 if __name__ == "__main__":

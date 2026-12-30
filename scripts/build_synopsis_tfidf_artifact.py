@@ -5,7 +5,8 @@ Reads:
 
 Writes:
   - models/synopsis_tfidf_<version>.joblib
-  - updates data/processed/artifacts_manifest.json (non-destructive append)
+    (replaces the previous one once the new file validates)
+  - the synopsis_tfidf entry of data/processed/artifacts_manifest.json
 
 Usage (PowerShell):
   python scripts/build_synopsis_tfidf_artifact.py
@@ -18,23 +19,17 @@ Optional:
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import joblib
 import pandas as pd
 
 from src.app.synopsis_tfidf import build_synopsis_tfidf_artifact, validate_synopsis_tfidf_artifact
-
-
-def _utc_suffix() -> str:
-    return datetime.now(timezone.utc).strftime("v%Y.%m.%d_%H%M%S")
+from src.data.synopsis_artifacts import publish_artifact
 
 
 def parse_args() -> argparse.Namespace:
@@ -61,33 +56,24 @@ def main() -> None:
     artifact = build_synopsis_tfidf_artifact(meta)
     artifact = validate_synopsis_tfidf_artifact(artifact)
 
-    args.models_dir.mkdir(parents=True, exist_ok=True)
-    version = _utc_suffix()
-    out_path = args.models_dir / f"{args.out_stem}_{version}.joblib"
-
-    joblib.dump(artifact, out_path, compress=3)
-    print(f"[save] {out_path} (vocab={artifact.vocab_size}, items={len(artifact.anime_ids)})")
-
-    # Non-destructive manifest update.
-    manifest_path: Path = args.manifest_path
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:
-        manifest = {}
-
     entry = {
-        "stem": out_path.stem,
-        "path": str(out_path.as_posix()),
         "created_utc": artifact.created_utc,
         "schema": artifact.schema,
         "vocab_size": int(artifact.vocab_size),
         "vectorizer_params": artifact.vectorizer_params,
         "text_field": artifact.text_field,
     }
-    manifest.setdefault("synopsis_tfidf", []).append(entry)
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(f"[manifest] updated: {manifest_path}")
+    out_path = publish_artifact(
+        artifact,
+        family=args.out_stem,
+        models_dir=args.models_dir,
+        manifest_path=args.manifest_path,
+        manifest_entry=entry,
+        catalog_ids=meta["anime_id"],
+        validate=validate_synopsis_tfidf_artifact,
+    )
+    print(f"[save] {out_path} (vocab={artifact.vocab_size}, items={len(artifact.anime_ids)})")
+    print(f"[manifest] updated: {args.manifest_path}")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@ Reads:
 
 Writes:
   - models/synopsis_embeddings_<version>.joblib
-  - updates data/processed/artifacts_manifest.json (non-destructive append)
+    (replaces the previous one once the new file validates)
+  - the synopsis_embeddings entry of data/processed/artifacts_manifest.json
 
 Usage (PowerShell):
   python scripts/build_synopsis_embeddings_artifact.py
@@ -20,7 +21,6 @@ Optional:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from datetime import datetime, timezone
@@ -30,7 +30,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import joblib
 import pandas as pd
 
 from src.app.synopsis_embeddings import (
@@ -38,6 +37,7 @@ from src.app.synopsis_embeddings import (
     validate_synopsis_embeddings_artifact,
     DEFAULT_SENTENCE_TRANSFORMERS_MODEL,
 )
+from src.data.synopsis_artifacts import publish_artifact
 
 
 # Windows-specific: some Python stacks end up with multiple OpenMP runtimes
@@ -46,10 +46,6 @@ from src.app.synopsis_embeddings import (
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
-
-
-def _utc_suffix() -> str:
-    return datetime.now(timezone.utc).strftime("v%Y.%m.%d_%H%M%S")
 
 
 def parse_args() -> argparse.Namespace:
@@ -78,24 +74,7 @@ def main() -> None:
     artifact = build_synopsis_embeddings_artifact(meta, model_name=str(args.model_name), batch_size=int(args.batch_size))
     artifact = validate_synopsis_embeddings_artifact(artifact)
 
-    args.models_dir.mkdir(parents=True, exist_ok=True)
-    version = _utc_suffix()
-    out_path = args.models_dir / f"{args.out_stem}_{version}.joblib"
-
-    joblib.dump(artifact, out_path, compress=3)
-    print(f"[save] {out_path} (dim={artifact.dim}, items={len(artifact.anime_ids)})")
-
-    # Non-destructive manifest update.
-    manifest_path: Path = args.manifest_path
-    manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:
-        manifest = {}
-
     entry = {
-        "stem": out_path.stem,
-        "path": str(out_path.as_posix()),
         "created_utc": artifact.created_utc,
         "schema": artifact.schema,
         "model_name": artifact.model_name,
@@ -108,9 +87,17 @@ def main() -> None:
         "anime_ids_hash": artifact.anime_ids_hash,
         "build_timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    manifest.setdefault("synopsis_embeddings", []).append(entry)
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(f"[manifest] updated: {manifest_path}")
+    out_path = publish_artifact(
+        artifact,
+        family=args.out_stem,
+        models_dir=args.models_dir,
+        manifest_path=args.manifest_path,
+        manifest_entry=entry,
+        catalog_ids=meta["anime_id"],
+        validate=validate_synopsis_embeddings_artifact,
+    )
+    print(f"[save] {out_path} (dim={artifact.dim}, items={len(artifact.anime_ids)})")
+    print(f"[manifest] updated: {args.manifest_path}")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ torch/transformers dependencies.
 Key constraints
 ---------------
 - Runtime (Windows): pure NumPy (no torch/transformers).
-- Build (WSL2): embeddings computed offline and serialized as a lightweight
+- Build (Linux): embeddings computed offline and serialized as a lightweight
   artifact (float32 + L2-normalized for cosine similarity).
 - Deterministic: stable anime_id ordering, fixed truncation/preprocessing rules.
 
@@ -129,6 +129,10 @@ class SynopsisNeuralEmbeddingsArtifact:
     config_hash: str
     anime_ids_hash: str
 
+    # sha256 of each row's preprocessed text ("" when missing); lets a rebuild reuse unchanged rows.
+    # Artifacts pickled before this field existed read as None.
+    text_hashes: np.ndarray | None = None
+
 
 def validate_synopsis_neural_embeddings_artifact(obj: Any) -> SynopsisNeuralEmbeddingsArtifact:
     if not isinstance(obj, SynopsisNeuralEmbeddingsArtifact):
@@ -150,6 +154,8 @@ def validate_synopsis_neural_embeddings_artifact(obj: Any) -> SynopsisNeuralEmbe
 
     if int(obj.dim) != int(E.shape[1]):
         raise ValueError("Synopsis neural embeddings dim does not match embeddings shape")
+    if obj.text_hashes is not None and len(obj.text_hashes) != int(E.shape[0]):
+        raise ValueError("Synopsis neural embeddings text_hashes do not match embeddings rows")
 
     if bool(obj.normalized):
         # Allow zero vectors (missing synopsis). For non-zero rows, require ~unit norm.
@@ -285,11 +291,12 @@ def build_artifact_from_embeddings(
     model_name: str,
     model_library_versions: dict[str, str],
     text_preprocessing: dict[str, Any],
+    text_hashes: np.ndarray | None = None,
     created_utc: str | None = None,
 ) -> SynopsisNeuralEmbeddingsArtifact:
     """Create a validated artifact from a precomputed embeddings matrix.
 
-    This is used by the offline builder (WSL2) after computing embeddings with
+    This is used by the offline builder (Linux) after computing embeddings with
     sentence-transformers.
     """
 
@@ -336,6 +343,7 @@ def build_artifact_from_embeddings(
         anime_id_to_row=anime_id_to_row,
         config_hash=_sha256_hex(cfg_bytes),
         anime_ids_hash=_sha256_hex(ids_bytes),
+        text_hashes=text_hashes,
     )
 
     return validate_synopsis_neural_embeddings_artifact(art)
