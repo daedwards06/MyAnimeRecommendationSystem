@@ -5,6 +5,9 @@ Each persona becomes ``data/user_profiles/demo_<slug>_profile.json`` in the regu
 schema plus ``demo: true``. Titles are the persona's liked examples plus a seeded sample of the
 most popular titles in its favourite genres, restricted to the MF item index so every rating
 feeds the user embedding (otherwise "For me" is gated off).
+
+The committed profiles are frozen: a catalog refresh never rebuilds them, and because the sample
+follows current member counts, running this again after one gives different ratings.
 """
 from __future__ import annotations
 

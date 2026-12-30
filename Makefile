@@ -1,6 +1,6 @@
 # Simple task runner (works in Git Bash; on Windows PowerShell, prefer the explicit commands shown in README)
 
-.PHONY: setup test smoke app fetch-jikan features discover-new refresh-all refresh-season lint fmt venv-minimal venv-kernel venv-all phase4-artifacts
+.PHONY: setup test smoke app features refresh-all refresh-dry-run lint fmt venv-minimal venv-kernel venv-all phase4-artifacts
 
 # Create .venv and install full project requirements
 setup:
@@ -36,22 +36,17 @@ smoke:
 app:
 	. .venv/Scripts/activate && streamlit run app/main.py
 
-fetch-jikan:
-	. .venv/Scripts/activate && python scripts/fetch_jikan.py --ids 1 20 1735 --snapshot-suffix $$(date +%Y%m)
-
 features:
 	. .venv/Scripts/activate && python scripts/build_features.py
 
-discover-new:
-	. .venv/Scripts/activate && python scripts/discover_new_ids.py --baseline data/raw/anime.csv --out data/raw/new_anime_ids_$$(date +%Y%m%d).txt --sources seasons_now seasons_upcoming top --top-pages 5
-
-# End-to-end catalog refresh: discover → fetch → features → artifacts → models → images
+# Catalog refresh: fetch → merge → synopsis artifacts → validate → swap in. Needs MAL_CLIENT_ID.
+# Linux only; from WSL2: make refresh-all PY=<python with requirements-wsl-neural.txt>
 refresh-all:
-	. .venv/Scripts/activate && python scripts/refresh_catalog.py
+	$(PY) scripts/refresh_catalog.py
 
-# Refresh a specific season only (e.g. make refresh-season YEAR=2026 SEASON=winter)
-refresh-season:
-	. .venv/Scripts/activate && python scripts/refresh_catalog.py --season $(YEAR) $(SEASON)
+# Print what a refresh would change, without changing anything (any platform)
+refresh-dry-run:
+	$(PY) scripts/refresh_catalog.py --dry-run
 
 lint:
 	ruff check src/ tests/ app/

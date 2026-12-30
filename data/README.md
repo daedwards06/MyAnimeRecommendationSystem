@@ -7,7 +7,8 @@ Nothing. The Streamlit app runs entirely from the processed parquets committed u
 running `streamlit run app/main.py` needs no download.
 
 Raw data is only required to **rebuild features or retrain models**
-(`scripts/build_features.py`, `scripts/refresh_catalog.py`).
+(`scripts/build_features.py`, `scripts/save_artifacts.py`). A catalog refresh
+(`scripts/refresh_catalog.py`) does not need it.
 
 ## Fetching the raw data
 

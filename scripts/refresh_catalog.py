@@ -1,216 +1,243 @@
-"""End-to-end catalog refresh: discover new anime, fetch metadata, rebuild all artifacts.
+"""Refresh the anime catalog from MyAnimeList (MAL) and rebuild what depends on it.
 
-Chains the individual pipeline scripts in the correct order so that new anime
-(e.g. a freshly-aired 2026 season) are fully integrated into the recommendation
-system with a single command.
+Usage (needs MAL_CLIENT_ID in the environment):
+  python scripts/refresh_catalog.py --dry-run          # any platform; prints the report, writes nothing
+  python scripts/refresh_catalog.py                    # Linux only (WSL2 or CI): the full refresh
+  python scripts/refresh_catalog.py --from-year 2017   # every season from 2017
 
-Usage (PowerShell):
-  # Full refresh — discover + fetch + rebuild everything:
-  python scripts/refresh_catalog.py
+Steps: fetch, merge, build the three synopsis artifacts, validate, swap in. Everything is built in
+a staging folder; the catalog, artifacts, manifest and report then replace the current files
+together. A failure at any step leaves the current files as they were.
 
-  # Fetch a specific season only (skip discover):
-  python scripts/refresh_catalog.py --season 2026 winter
-
-  # Fetch specific IDs only:
-  python scripts/refresh_catalog.py --ids 12345 67890
-
-  # Skip model retraining (metadata + features only):
-  python scripts/refresh_catalog.py --skip-models
-
-  # Skip synopsis artifact rebuild:
-  python scripts/refresh_catalog.py --skip-synopsis
-
-  # Skip image enrichment:
-  python scripts/refresh_catalog.py --skip-images
-
-Steps executed (in order):
-  1. Discover new IDs       (scripts/discover_new_ids.py)   [unless --season/--ids given]
-  2. Fetch Jikan metadata   (scripts/fetch_jikan.py)
-  3. Rebuild features       (scripts/build_features.py)
-  4. Rebuild synopsis TF-IDF artifact
-  5. Rebuild synopsis embeddings artifact
-  6. Retrain CF models      (scripts/save_artifacts.py)     [unless --skip-models]
-  7. Enrich images          (scripts/enrich_images.py)      [unless --skip-images]
+Files under data/processed/ and models/:
+  - Refreshed, because the app reads them: anime_metadata.parquet, the synopsis_tfidf,
+    synopsis_embeddings and synopsis_neural_embeddings artifacts, and artifacts_manifest.json.
+  - Left alone, because only evaluation and training scripts read them: interactions, train/val/test,
+    items, item_features_*, features/, slices/, phase4/, popularity, recommendations_sample, the user
+    and item indexes, user_features, feature_stats.json and older anime_metadata_* snapshots.
+  - Left alone, because they are trained on the fixed ratings snapshot: the MF, kNN and learned
+    reranker models.
+The demo profiles in data/user_profiles/ are frozen and never rebuilt.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
-import time
-from datetime import datetime, timezone
+import tempfile
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
+
+import joblib
+import pandas as pd
+import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "scripts"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.data.catalog_merge import Cutoffs, merge_catalog
+from src.data.catalog_refresh import (
+    MAX_REPLACED_SHARE,
+    artifact_problems,
+    catalog_problems,
+    fetch_listings,
+    is_unchanged,
+    needs_new_artifacts,
+    render_report,
+    seasons_to_fetch,
+)
+from src.data.mal_client import MalApiError, MalClient
+from src.data.mal_normalize import MalRecordError, normalize_records
+from src.data.persist import to_parquet
+from src.data.synopsis_artifacts import SYNOPSIS_FAMILIES, family_paths, swap_files
+
+CATALOG = Path("data/processed/anime_metadata.parquet")
+MANIFEST = Path("data/processed/artifacts_manifest.json")
+MODELS = Path("models")
+REPORT = Path("reports/catalog_refresh.md")
+
+Builder = Callable[[Path, Path], None]
 
 
-def _run(label: str, cmd: list[str], *, required: bool = True) -> bool:
-    """Run a subprocess, print status, return True on success."""
-    separator = "=" * 60
-    print(f"\n{separator}")
-    print(f"  STEP: {label}")
-    print(f"  CMD:  {' '.join(cmd)}")
-    print(separator)
-
-    result = subprocess.run(cmd, cwd=str(ROOT))
-
-    if result.returncode != 0:
-        status = "FAILED" if required else "SKIPPED (non-critical)"
-        print(f"  >> {label}: {status} (exit code {result.returncode})")
-        if required:
-            return False
-    else:
-        print(f"  >> {label}: OK")
-    return True
+class RefreshError(RuntimeError):
+    """A refresh that stopped. The message is safe to print."""
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="End-to-end catalog refresh pipeline",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+def build_commands(root: Path, staging: Path) -> list[list[str]]:
+    """The three artifact builders, reading and writing in ``staging``."""
+    common = [
+        "--metadata-path", str(staging / CATALOG),
+        "--models-dir", str(staging / MODELS),
+        "--manifest-path", str(staging / MANIFEST),
+    ]
+    # The staging folder starts empty, so the stored vectors have to come from the live one.
+    extra = {"synopsis_neural_embeddings": ["--reuse-from", str(root / MODELS)]}
+    return [
+        [sys.executable, str(ROOT / "scripts" / f"build_{family}_artifact.py"), *common, *extra.get(family, [])]
+        for family in SYNOPSIS_FAMILIES
+    ]
+
+
+def run_builders(root: Path, staging: Path) -> None:
+    for command in build_commands(root, staging):
+        print(f"\n== {Path(command[1]).name}", flush=True)
+        if subprocess.run(command, cwd=ROOT).returncode != 0:
+            raise RefreshError(f"{Path(command[1]).name} failed")
+
+
+def load_families(models_dir: Path) -> dict[str, Any]:
+    artifacts = {}
+    for family in SYNOPSIS_FAMILIES:
+        paths = family_paths(models_dir, family)
+        if len(paths) != 1:
+            raise RefreshError(f"Expected one {family} artifact in {models_dir}, found {len(paths)}")
+        artifacts[family] = joblib.load(paths[0])
+    return artifacts
+
+
+def apply_refresh(
+    root: Path,
+    merged: pd.DataFrame,
+    report_text: str,
+    report_path: Path,
+    *,
+    rebuild: bool,
+    build: Builder = run_builders,
+) -> bool:
+    """Build in a staging folder, check the result, then swap everything in together.
+
+    Returns whether the synopsis artifacts were rebuilt.
+    """
+    # Inside the project, so that every swap is a rename on one filesystem.
+    with tempfile.TemporaryDirectory(prefix=".catalog_refresh_", dir=root) as folder:
+        staging = Path(folder)
+        to_parquet(merged, staging / CATALOG)
+        old_schema, new_schema = pq.read_schema(root / CATALOG), pq.read_schema(staging / CATALOG)
+        if not new_schema.equals(old_schema):
+            raise RefreshError("The saved catalog has different column types from the current one")
+        ids = pd.read_parquet(staging / CATALOG, columns=["anime_id"])["anime_id"]
+        if ids.tolist() != merged["anime_id"].tolist():
+            raise RefreshError("The saved catalog does not hold the merged titles")
+
+        placements = [(staging / CATALOG, root / CATALOG)]
+        remove: list[Path] = []
+        if not rebuild:
+            # The artifacts can already be out of step, for example after a catalog edited by hand.
+            rebuild = bool(artifact_problems(load_families(root / MODELS), ids))
+        if rebuild:
+            (staging / MODELS).mkdir()
+            (staging / MANIFEST).write_text((root / MANIFEST).read_text(encoding="utf-8"), encoding="utf-8")
+            build(root, staging)
+            problems = artifact_problems(load_families(staging / MODELS), ids)
+            if problems:
+                raise RefreshError("; ".join(problems))
+            manifest = json.loads((staging / MANIFEST).read_text(encoding="utf-8"))
+            for family in SYNOPSIS_FAMILIES:
+                (built,) = family_paths(staging / MODELS, family)
+                (entry,) = manifest[family]
+                entry["path"] = (MODELS / built.name).as_posix()
+                placements.append((built, root / MODELS / built.name))
+                remove += family_paths(root / MODELS, family)
+            (staging / MANIFEST).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            placements.append((staging / MANIFEST, root / MANIFEST))
+
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        # Beside its target, which --report can put on another filesystem.
+        staged_report = report_path.with_name(report_path.name + ".new")
+        try:
+            staged_report.write_text(report_text, encoding="utf-8")
+            swap_files([*placements, (staged_report, report_path)], remove=remove)
+        finally:
+            staged_report.unlink(missing_ok=True)
+    return rebuild
+
+
+def refresh(args: argparse.Namespace, client: MalClient, *, root: Path, today: date, build: Builder) -> int:
+    seasons = seasons_to_fetch(today, count=args.seasons, from_year=args.from_year)
+    print(f"Fetching the upcoming ranking and {len(seasons)} seasons from MAL", file=sys.stderr)
+    listings = fetch_listings(client, seasons, today=today)
+    rows = normalize_records(listings.nodes, retrieved_at=datetime.now(UTC))
+
+    current = pd.read_parquet(root / CATALOG)
+    cutoffs = Cutoffs(args.min_members, args.min_members_upcoming)
+    merged, changes = merge_catalog(current, rows, cutoffs)
+    problems = catalog_problems(
+        current, merged, [row["anime_id"] for row in rows], max_replaced_share=args.max_replaced_share
     )
-    parser.add_argument("--season", nargs=2, metavar=("YEAR", "SEASON"),
-                        help="Fetch a specific season (e.g. 2026 winter) instead of discovering")
-    parser.add_argument("--ids", nargs="*", type=int,
-                        help="Fetch specific anime IDs instead of discovering")
-    parser.add_argument("--skip-models", action="store_true",
-                        help="Skip CF model retraining")
-    parser.add_argument("--skip-synopsis", action="store_true",
-                        help="Skip synopsis artifact rebuild")
-    parser.add_argument("--skip-images", action="store_true",
-                        help="Skip image enrichment")
-    parser.add_argument("--throttle", type=float, default=0.70,
-                        help="Seconds between Jikan API requests (default: 0.70)")
-    parser.add_argument("--checkpoint-interval", type=int, default=300,
-                        help="Checkpoint interval for fetch_jikan (default: 300)")
-    args = parser.parse_args()
+    text = render_report(
+        current, merged, rows, changes, listings=listings, cutoffs=cutoffs, problems=problems, today=today
+    )
+    if args.dry_run or problems:
+        print(text)
+        if args.dry_run and args.report:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(text, encoding="utf-8")
+        if problems:
+            print("Refresh stopped: a validation gate failed. Nothing was changed.", file=sys.stderr)
+            return 1
+        print("Dry run: nothing was changed.", file=sys.stderr)
+        return 0
+    if is_unchanged(changes):
+        print("MAL has nothing new. Nothing was changed.")
+        return 0
 
-    py = sys.executable
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d")
-    snapshot_suffix = datetime.now(timezone.utc).strftime("%Y%m")
-    steps_ok: list[str] = []
-    steps_fail: list[str] = []
-    t0 = time.monotonic()
+    report_path = args.report or root / REPORT
+    rebuilt = apply_refresh(root, merged, text, report_path, rebuild=needs_new_artifacts(changes), build=build)
+    print(
+        f"\nCatalog refreshed: {len(changes.added)} added, {len(merged)} titles in total. "
+        f"Synopsis artifacts {'rebuilt' if rebuilt else 'unchanged'}. Report: {report_path}"
+    )
+    return 0
 
-    # ── Step 1: Discover or resolve target IDs ─────────────────────────────
-    ids_file: str | None = None
 
-    if args.ids:
-        # User provided explicit IDs — write to a temp file for fetch_jikan
-        ids_file = str(ROOT / "data" / "raw" / f"refresh_ids_{ts}.txt")
-        Path(ids_file).parent.mkdir(parents=True, exist_ok=True)
-        Path(ids_file).write_text(
-            "\n".join(str(i) for i in args.ids), encoding="utf-8"
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Refresh the anime catalog from MyAnimeList")
+    parser.add_argument("--dry-run", action="store_true", help="fetch, merge and print the report; change nothing")
+    span = parser.add_mutually_exclusive_group()
+    span.add_argument("--seasons", type=int, default=8, metavar="N", help="last N seasons, this one included (default: 8)")
+    span.add_argument("--from-year", type=int, metavar="Y", help="every season from winter Y")
+    parser.add_argument("--min-members", type=int, default=Cutoffs.min_members, help="to add a title (default: %(default)s)")
+    parser.add_argument(
+        "--min-members-upcoming", type=int, default=Cutoffs.min_members_upcoming,
+        help="to add a title that has not aired (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--max-replaced-share", type=float, default=MAX_REPLACED_SHARE,
+        help="gate: share of the listed existing titles that may have a stored value replaced (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--report", type=Path, help=f"where to write the report (default: {REPORT.as_posix()}; a dry run only prints it)"
+    )
+    args = parser.parse_args(argv)
+    if args.seasons < 1:
+        parser.error("--seasons must be at least 1")
+    if args.from_year is not None and not 1917 <= args.from_year <= datetime.now(UTC).year:
+        parser.error("--from-year must be a year from 1917 to now")
+    return args
+
+
+def main(argv: list[str] | None = None, *, root: Path = ROOT, build: Builder = run_builders) -> int:
+    args = parse_args(argv)
+    # Titles are often Japanese, which a cp1252 Windows console cannot print.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if not args.dry_run and not sys.platform.startswith("linux"):
+        print(
+            "A full refresh runs on Linux only (WSL2 or CI), because the neural embeddings need torch. "
+            "Here, use --dry-run.",
+            file=sys.stderr,
         )
-        print(f"Using {len(args.ids)} user-provided IDs → {ids_file}")
-        steps_ok.append("Resolve IDs")
-
-    elif args.season:
-        # Season mode — fetch_jikan handles discovery internally
-        print(f"Season mode: {args.season[0]} {args.season[1]}")
-        steps_ok.append("Resolve season")
-
-    else:
-        # Full discovery
-        ids_file = str(ROOT / "data" / "raw" / f"new_anime_ids_{ts}.txt")
-        ok = _run("Discover new IDs", [
-            py, str(SCRIPTS / "discover_new_ids.py"),
-            "--baseline", str(ROOT / "data" / "raw" / "anime.csv"),
-            "--out", ids_file,
-            "--sources", "seasons_now", "seasons_upcoming", "top",
-            "--top-pages", "5",
-            "--exclude-processed",
-        ])
-        if ok:
-            # Report count
-            try:
-                count = sum(1 for line in Path(ids_file).read_text(encoding="utf-8").splitlines() if line.strip())
-                print(f"  Discovered {count} new IDs")
-            except Exception:
-                count = -1
-            steps_ok.append("Discover new IDs")
-            if count == 0:
-                print("  No new IDs found. Skipping fetch, proceeding to rebuild.")
-                ids_file = None  # signal to skip fetch
-        else:
-            steps_fail.append("Discover new IDs")
-            print("Discovery failed. Aborting.")
-            return 1
-
-    # ── Step 2: Fetch metadata from Jikan ──────────────────────────────────
-    skip_fetch = not args.season and not args.ids and ids_file is None
-    if skip_fetch:
-        print("\n  No new IDs to fetch. Skipping Jikan fetch step.")
-        steps_ok.append("Fetch Jikan metadata (skipped — nothing new)")
-    else:
-        fetch_cmd = [
-            py, str(SCRIPTS / "fetch_jikan.py"),
-            "--throttle", str(args.throttle),
-            "--checkpoint-interval", str(args.checkpoint_interval),
-            "--snapshot-suffix", snapshot_suffix,
-        ]
-        if args.season:
-            fetch_cmd += ["--season", args.season[0], args.season[1]]
-        elif ids_file:
-            fetch_cmd += ["--ids-file", ids_file]
-
-        ok = _run("Fetch Jikan metadata", fetch_cmd)
-        (steps_ok if ok else steps_fail).append("Fetch Jikan metadata")
-        if not ok:
-            print("Fetch failed. Aborting.")
-            return 1
-
-    # ── Step 3: Rebuild features ───────────────────────────────────────────
-    ok = _run("Build features", [py, str(SCRIPTS / "build_features.py")])
-    (steps_ok if ok else steps_fail).append("Build features")
-    if not ok:
-        print("Feature build failed. Aborting.")
+        return 2
+    try:
+        with MalClient.from_env() as client:
+            return refresh(args, client, root=root, today=datetime.now(UTC).date(), build=build)
+    except (MalApiError, MalRecordError, RefreshError) as exc:
+        print(f"Refresh stopped: {exc}. Nothing was changed.", file=sys.stderr)
         return 1
-
-    # ── Step 4–5: Synopsis artifacts ───────────────────────────────────────
-    if not args.skip_synopsis:
-        ok = _run("Build synopsis TF-IDF artifact", [
-            py, str(SCRIPTS / "build_synopsis_tfidf_artifact.py"),
-        ])
-        (steps_ok if ok else steps_fail).append("Synopsis TF-IDF")
-
-        ok = _run("Build synopsis embeddings artifact", [
-            py, str(SCRIPTS / "build_synopsis_embeddings_artifact.py"),
-        ])
-        (steps_ok if ok else steps_fail).append("Synopsis embeddings")
-    else:
-        print("\n  Skipping synopsis artifacts (--skip-synopsis)")
-
-    # ── Step 6: Retrain CF models ──────────────────────────────────────────
-    if not args.skip_models:
-        ok = _run("Retrain CF models", [py, str(SCRIPTS / "save_artifacts.py")])
-        (steps_ok if ok else steps_fail).append("Retrain CF models")
-    else:
-        print("\n  Skipping model retraining (--skip-models)")
-
-    # ── Step 7: Enrich images ──────────────────────────────────────────────
-    if not args.skip_images:
-        ok = _run("Enrich images", [
-            py, str(SCRIPTS / "enrich_images.py"), "--limit", "500",
-        ], required=False)
-        (steps_ok if ok else steps_fail).append("Enrich images")
-    else:
-        print("\n  Skipping image enrichment (--skip-images)")
-
-    # ── Summary ────────────────────────────────────────────────────────────
-    elapsed = time.monotonic() - t0
-    mins, secs = divmod(int(elapsed), 60)
-    print("\n" + "=" * 60)
-    print("  REFRESH COMPLETE")
-    print("=" * 60)
-    print(f"  Elapsed : {mins}m {secs}s")
-    print(f"  Passed  : {', '.join(steps_ok) if steps_ok else '(none)'}")
-    if steps_fail:
-        print(f"  Failed  : {', '.join(steps_fail)}")
-    print("=" * 60)
-
-    return 1 if steps_fail else 0
 
 
 if __name__ == "__main__":

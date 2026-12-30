@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.app.constants import DEFAULT_MF_MODEL_STEM, METADATA_PARQUET, PERSONAS_JSON
+from src.app.constants import DEFAULT_MF_MODEL_STEM, PERSONAS_JSON
 from src.data import user_profiles
 from src.data.user_profiles import PROFILES_DIR, validate_profile
 
@@ -59,17 +59,40 @@ def test_every_rated_id_in_mf_index(path: Path, mf_item_ids: set[int]):
     assert not missing
 
 
-def test_build_is_deterministic_and_matches_committed(mf_item_ids: set[int]):
+def _fixture_catalog() -> pd.DataFrame:
+    """IDs 1-80 match the persona's genres, less popular as the ID grows."""
+    rows = [{"anime_id": i, "genres": ["Action", "Fantasy"], "members_count": 1000 - i} for i in range(1, 81)]
+    rows += [
+        {"anime_id": 101, "genres": ["Action"], "members_count": 9000},  # one genre in common
+        {"anime_id": 102, "genres": ["Action", "Fantasy", "Ecchi"], "members_count": 9000},
+        {"anime_id": 103, "genres": ["Action", "Fantasy"], "members_count": 9000},  # not in the MF index
+        {"anime_id": 104, "genres": ["Drama"], "members_count": 5},  # liked, outside the genres
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_builder_picks_popular_titles_in_the_personas_genres():
+    # On a fixture, not the live catalog: a refresh changes member counts, and the committed
+    # profiles stay frozen.
     script = _load_build_script()
-    personas = json.loads((ROOT / PERSONAS_JSON).read_text(encoding="utf-8"))
-    metadata = pd.read_parquet(
-        ROOT / "data" / "processed" / METADATA_PARQUET, columns=["anime_id", "genres", "members_count"]
-    )
-    first = script.build_profiles(personas, metadata, mf_item_ids)
-    assert first == script.build_profiles(personas, metadata, mf_item_ids)
-    for profile in first:
-        committed = json.loads((PROFILES_DIR / f"{profile['username']}_profile.json").read_text(encoding="utf-8"))
-        assert committed == profile
+    personas = [
+        {"label": f"Fan {n}", "favorite_genres": ["Action", "Fantasy"], "liked_example_ids": liked}
+        for n, liked in ((1, [104, 103]), (2, []))
+    ]
+    mf_ids = {*range(1, 81), 101, 102, 104}
+    first, second = profiles = script.build_profiles(personas, _fixture_catalog(), mf_ids)
+
+    assert profiles == script.build_profiles(personas, _fixture_catalog(), mf_ids)
+    assert first["watched_ids"][0] == 104
+    assert first["ratings"]["104"] == 10
+    picked = first["watched_ids"][1:]
+    assert len(picked) == script.TARGET_TITLES - 1
+    assert picked == sorted(picked)  # most popular first
+    assert set(picked) <= set(range(1, script.POOL_SIZE + 1))
+    assert not set(first["watched_ids"]) & set(second["watched_ids"])
+    for profile in profiles:
+        ok, err = validate_profile(profile)
+        assert ok, err
 
 
 def test_save_refuses_demo_flag(tmp_path, monkeypatch):

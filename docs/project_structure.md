@@ -22,9 +22,7 @@
 │   ├── features/                # Feature engineering, embeddings, scaling
 │   └── data/                    # Data loading, MAL parser, user profiles
 ├── scripts/
-│   ├── refresh_catalog.py       # End-to-end catalog refresh (discover → retrain)
-│   ├── fetch_jikan.py           # Fetch metadata from Jikan API
-│   ├── discover_new_ids.py      # Find new MAL IDs missing from catalog
+│   ├── refresh_catalog.py       # End-to-end catalog refresh from MyAnimeList
 │   ├── build_features.py        # Feature engineering orchestrator
 │   ├── save_artifacts.py        # Retrain CF models (--split full serves, --split train evaluates)
 │   └── run_unified_eval.py      # Offline evaluation of every model on one cohort

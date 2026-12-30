@@ -5,7 +5,6 @@ data). The Streamlit app does not need them - it runs from the committed parquet
 ``data/processed/``. They are only required to rebuild features or retrain models:
 
   python scripts/build_features.py
-  python scripts/discover_new_ids.py --baseline data/raw/anime.csv ...
 
 Usage:
   python scripts/download_data.py            # download, extract, verify

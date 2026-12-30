@@ -11,7 +11,7 @@ Writes:
 Runs on any Linux machine (WSL2, a CI runner) with requirements-wsl-neural.txt installed.
 Windows is blocked so that its environment stays torch-free, like the deployed app's.
 
-Vectors are reused from the current artifact when a title's preprocessed text is unchanged and
+Vectors are reused from the artifact in --reuse-from (default: --models-dir) when a title's preprocessed text is unchanged and
 the model and preprocessing match; only the rest is encoded. --full encodes everything.
 
 Determinism:
@@ -31,6 +31,7 @@ Options:
   --model-name sentence-transformers/all-MiniLM-L6-v2
   --batch-size 64
   --max-chars 512
+  --reuse-from models
   --full
 """
 
@@ -74,6 +75,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--model-name", type=str, default="sentence-transformers/all-MiniLM-L6-v2")
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--max-chars", type=int, default=512)
+    ap.add_argument("--reuse-from", type=Path, default=None, help="folder of the stored vectors (default: --models-dir)")
     ap.add_argument("--full", action="store_true", help="encode every synopsis, reusing nothing")
     return ap.parse_args()
 
@@ -191,7 +193,7 @@ def main() -> None:
     embeddings, hashes, n_encoded = embed_texts(
         texts,
         encode=encode,
-        previous=None if args.full else _load_previous(args.models_dir, args.out_stem),
+        previous=None if args.full else _load_previous(args.reuse_from or args.models_dir, args.out_stem),
         model_name=model_name,
         preprocessing=preprocessing,
     )

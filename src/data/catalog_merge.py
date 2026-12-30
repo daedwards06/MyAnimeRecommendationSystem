@@ -23,6 +23,8 @@ LIST_COLUMNS = frozenset({
     "genres", "themes", "demographics", "studios", "producers", "title_synonyms", "streaming",
 })
 UNKNOWN = "Unknown"
+# A synopsis shorter than this share of the stored one is taken for a stub.
+MIN_SYNOPSIS_SHARE = 0.5
 
 SKIP_MUSIC = "music video"
 SKIP_HENTAI = "Hentai label"
@@ -37,6 +39,10 @@ class Cutoffs:
     min_members: int = 5000
     min_members_upcoming: int = 1000
 
+    def met_by(self, row: Mapping[str, Any]) -> bool:
+        upcoming = row["status"] == "Not yet aired"
+        return (row["members_count"] or 0) >= (self.min_members_upcoming if upcoming else self.min_members)
+
 
 @dataclass
 class ChangeReport:
@@ -46,6 +52,7 @@ class ChangeReport:
     repaired: list[int] = field(default_factory=list)  # rows that had no title
     updated: dict[str, list[int]] = field(default_factory=dict)  # by column, without repaired rows
     skipped: dict[str, list[int]] = field(default_factory=dict)  # by reason
+    synopsis_kept: list[int] = field(default_factory=list)  # MAL's was much shorter
 
 
 def merge_catalog(
@@ -63,7 +70,7 @@ def merge_catalog(
         raise ValueError("The catalog has duplicate anime_id values")
     incoming: dict[int, Mapping[str, Any]] = {}
     for row in fetched:
-        if set(row) != set(CATALOG_COLUMNS) or _is_empty(row["title_primary"]):
+        if set(row) != set(CATALOG_COLUMNS) or is_empty(row["title_primary"]):
             raise ValueError(f"Fetched row {row.get('anime_id')} has no title or unexpected columns")
         incoming[int(row["anime_id"])] = row
 
@@ -83,8 +90,11 @@ def merge_catalog(
             report.added.append(anime_id)
             continue
 
-        repair = _is_empty(values["title_primary"][i])
+        repair = is_empty(values["title_primary"][i])
         changed = [c for c in CATALOG_COLUMNS if _takes_fetched(c, values[c][i], row[c], repair=repair)]
+        if not repair and "synopsis" in changed and _is_stub(values["synopsis"][i], row["synopsis"]):
+            changed.remove("synopsis")
+            report.synopsis_kept.append(anime_id)
         for column in changed:
             values[column][i] = _cell(column, row[column])
         if changed:
@@ -101,15 +111,19 @@ def merge_catalog(
 
 
 def _takes_fetched(column: str, stored: Any, fetched: Any, *, repair: bool) -> bool:
-    if _is_empty(fetched):
+    if is_empty(fetched):
         return False
     if repair:
         return column not in ("anime_id", "retrieved_at")
     if column in UPDATE_COLUMNS:
         return stored != fetched
     if column in FILL_COLUMNS:
-        return _is_empty(stored) or (stored == UNKNOWN and fetched != UNKNOWN)
+        return is_empty(stored) or (stored == UNKNOWN and fetched != UNKNOWN)
     return False
+
+
+def _is_stub(stored: Any, fetched: str) -> bool:
+    return not is_empty(stored) and len(fetched.strip()) < MIN_SYNOPSIS_SHARE * len(stored.strip())
 
 
 def _skip_reason(row: Mapping[str, Any], cutoffs: Cutoffs) -> str | None:
@@ -118,13 +132,12 @@ def _skip_reason(row: Mapping[str, Any], cutoffs: Cutoffs) -> str | None:
     # Rows carry no rating, and MAL often omits it for upcoming titles; the label matches Rx.
     if "Hentai" in row["genres"]:
         return SKIP_HENTAI
-    members = row["members_count"] or 0
-    if row["status"] == "Not yet aired":
-        return SKIP_MEMBERS_UPCOMING if members < cutoffs.min_members_upcoming else None
-    return SKIP_MEMBERS if members < cutoffs.min_members else None
+    if cutoffs.met_by(row):
+        return None
+    return SKIP_MEMBERS_UPCOMING if row["status"] == "Not yet aired" else SKIP_MEMBERS
 
 
-def _is_empty(value: Any) -> bool:
+def is_empty(value: Any) -> bool:
     if isinstance(value, str):
         return not value.strip()
     if isinstance(value, (list, tuple, np.ndarray)):

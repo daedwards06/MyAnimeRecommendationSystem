@@ -1,10 +1,17 @@
-# Linux-only requirements for building the neural synopsis embeddings artifact (WSL2 or a CI runner).
+# Linux-only requirements for a full catalog refresh (scripts/refresh_catalog.py), which builds the
+# neural synopsis embeddings artifact (WSL2 or a CI runner).
 # Intentionally separate from Windows runtime requirements to keep Windows torch-free.
 
 numpy==1.26.4
 pandas==2.2.2
 pyarrow==16.1.0
 joblib==1.4.2
+
+# Fetching from MyAnimeList
+httpx==0.27.2
+
+# The TF-IDF artifact holds a pickled scikit-learn object, so this must match the app's version.
+scikit-learn==1.5.2
 
 # Sentence embeddings build dependencies (Linux only)
 # Note: using the CPU wheel index keeps installs smaller and avoids CUDA.

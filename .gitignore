@@ -225,8 +225,11 @@ data/user_profiles/*.json
 archive/
 
 # Poster image cache — served from the remote CDN at runtime (see
-# src/app/components/cards.py). Regenerate locally with scripts/enrich_images.py.
+# src/app/components/cards.py). Built by scripts/archive/enrich_images.py while Jikan existed.
 data/processed/images/
+
+# Staging folder of scripts/refresh_catalog.py; one is left behind only if a run is killed.
+/.catalog_refresh_*/
 
 # Jikan API response cache — loose per-id files. The cache is committed in
 # compact form as data/raw/jikan.tar.gz (extract to restore for offline refresh).

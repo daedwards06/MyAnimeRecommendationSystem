@@ -228,3 +228,12 @@ def test_unusable_input_is_rejected():
         merge_catalog(good.drop(columns="type"), [])
     with pytest.raises(ValueError, match="no title"):
         merge_catalog(good, [blank(1)])
+
+
+@pytest.mark.parametrize(("length", "kept"), [(49, True), (50, False), (200, False)])
+def test_a_much_shorter_synopsis_does_not_replace_the_stored_one(length, kept):
+    merged, report = merge_catalog(catalog(stored(1, synopsis="a" * 100)), [fetched(1, synopsis="b" * length, mean=9.0)])
+    assert merged.loc[0, "synopsis"] == ("a" * 100 if kept else "b" * length)
+    assert merged.loc[0, "mal_score"] == 9.0
+    assert report.synopsis_kept == ([1] if kept else [])
+    assert ("synopsis" in report.updated) is not kept

@@ -336,14 +336,15 @@ You can also manually trigger a reboot from the app dashboard.
 
 To add newly released anime to the deployed app:
 
-1. **Run the refresh pipeline locally:**
-   ```powershell
-   python scripts/refresh_catalog.py            # full refresh
-   python scripts/refresh_catalog.py --season 2026 winter  # specific season
+1. **Preview, then run the refresh** (`MAL_CLIENT_ID` must be set). The full run needs Linux: on
+   Windows use WSL2 with `requirements-wsl-neural.txt` installed.
+   ```bash
+   python scripts/refresh_catalog.py --dry-run  # any platform; prints the report, changes nothing
+   python scripts/refresh_catalog.py            # last 8 seasons plus upcoming titles
    ```
 2. **Commit updated artifacts:**
    ```powershell
-   git add data/processed/ models/
+   git add data/processed/ models/ reports/catalog_refresh.md
    git commit -m "Refresh catalog: YYYY-MM"
    git push origin main
    ```

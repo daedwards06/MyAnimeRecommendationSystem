@@ -101,36 +101,46 @@ This catalog documents all data assets used in the anime recommendation system, 
 
 ## Transformation Lineage
 1. Raw Kaggle CSVs ingested into `data/raw/`.
-2. `scripts/discover_new_ids.py` discovers post-snapshot MAL IDs from Jikan seasonal/top endpoints.
-3. `scripts/fetch_jikan.py` fetches metadata → `data/raw/jikan/*.json` → appended to `anime_metadata.parquet`.
+2. Until 2026, `scripts/archive/discover_new_ids.py` and `scripts/archive/fetch_jikan.py` added later titles from Jikan, which was discontinued on 2026-10-01.
+3. `scripts/refresh_catalog.py` reads season listings from MyAnimeList's API v2 and merges them into `anime_metadata.parquet` (`src/data/mal_client.py`, `mal_normalize.py`, `catalog_merge.py`).
 4. `scripts/build_features.py` cleans interactions, builds multi-hot, TF-IDF, popularity/recency signals, cold-start flags, and user features → `data/processed/`. Embeddings generation is skipped gracefully when `sentence-transformers` is not installed.
 5. `scripts/build_synopsis_tfidf_artifact.py` and `scripts/build_synopsis_embeddings_artifact.py` produce versioned `.joblib` similarity artifacts in `models/`. `scripts/build_synopsis_neural_embeddings_artifact.py` does the same for the neural embeddings; it runs on Linux only (WSL2 on Windows, with `requirements-wsl-neural.txt`) and encodes only new or changed synopses. Each builder replaces its previous artifact once the new one validates and covers every catalog ID.
 6. `scripts/save_artifacts.py` retrains kNN + FunkSVD CF models → `models/`.
    `--split train` instead fits on the train split only → `experiments/artifacts/`,
    which is what offline evaluation scores (the `models/` artifacts have seen the
    validation rows).
-7. **`scripts/refresh_catalog.py`** orchestrates steps 2–6 end-to-end. Convenience targets: `make refresh-all`, `make refresh-season YEAR=YYYY SEASON=xxx`.
+7. **A catalog refresh runs steps 3 and 5 only.** Steps 4 and 6 depend on the fixed ratings snapshot and are run by hand.
 
 ## Updating the Catalog
 
-The catalog ships with 13,000+ titles. To add newly aired anime (e.g., a new season's premieres):
-
 ```bash
-# Full refresh — discover new IDs from Jikan, fetch metadata, rebuild all artifacts:
+# Print what would change; any platform, writes nothing:
+python scripts/refresh_catalog.py --dry-run
+
+# Last 8 seasons plus upcoming titles; Linux only (WSL2 or CI):
 python scripts/refresh_catalog.py
 
-# Or target a specific season:
-python scripts/refresh_catalog.py --season 2026 winter
-
-# Makefile shortcuts:
-make refresh-all
-make refresh-season YEAR=2026 SEASON=winter
+# Every season from 2017:
+python scripts/refresh_catalog.py --from-year 2017
 ```
 
-The refresh pipeline runs 7 steps automatically: discover → fetch metadata → build features →
-synopsis TF-IDF → synopsis embeddings → retrain CF models → enrich images. Use `--skip-models`,
-`--skip-synopsis`, or `--skip-images` to skip expensive steps. The steps are described under
-[Transformation Lineage](#transformation-lineage).
+`MAL_CLIENT_ID` must be set, and the full run needs `requirements-wsl-neural.txt`. Shortcuts:
+`make refresh-dry-run` and `make refresh-all`.
+
+- **Cutoffs.** New titles need 5,000 members, or 1,000 if they have not aired (`--min-members`,
+  `--min-members-upcoming`). Music videos and Hentai titles are not added. Existing titles are never
+  removed.
+- **All or nothing.** Everything is built in a staging folder. The catalog, the three synopsis
+  artifacts, the manifest and the report replace the current files together, and only if every
+  validation gate passes.
+- **Synopsis artifacts** are rebuilt only when a title or synopsis changed.
+- **Report.** `reports/catalog_refresh.md` lists what was added, updated and excluded.
+
+| File | Read by | On refresh |
+|------|---------|------------|
+| `anime_metadata.parquet`, the three `models/synopsis_*` artifacts, `artifacts_manifest.json` | App (the manifest is a build record) | Refreshed |
+| `interactions`, `train`, `val`, `test`, `items`, `item_features_*`, `features/`, `slices/`, `phase4/`, `popularity`, `recommendations_sample`, `user_index`, `item_index`, `user_features`, `feature_stats.json`, `anime_metadata_*` snapshots | Evaluation and training scripts | Left alone |
+| MF, kNN and learned reranker models; `data/user_profiles/demo_*` | App | Left alone (frozen) |
 
 ## Quality & Validation Checks
 | Check | Asset | Method | Threshold/Rule |
@@ -143,8 +153,8 @@ synopsis TF-IDF → synopsis embeddings → retrain CF models → enrich images.
 
 ## Update Policy Notes
 - **Ratings:** Static snapshot for reproducibility.
-- **Jikan:** Refresh monthly via `make refresh-all` or `python scripts/refresh_catalog.py`. Versioned snapshots: `anime_metadata_YYYYMM.parquet`.
-- **Features:** Automatically rebuilt by the refresh pipeline. Use `--skip-models` or `--skip-synopsis` to skip expensive steps.
+- **Metadata:** Refresh monthly with `scripts/refresh_catalog.py`; git history holds the earlier versions.
+- **Features and models:** Not rebuilt by a refresh; they follow the ratings snapshot.
 
 ## Open Questions (Fill as project evolves)
 - Are there temporal signals strong enough to warrant time-decay in scoring?

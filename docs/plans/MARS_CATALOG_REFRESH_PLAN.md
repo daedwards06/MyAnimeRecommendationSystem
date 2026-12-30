@@ -282,40 +282,47 @@ git status --short        # Expect: no change under data/ or models/
 
 **Checklist:**
 
-- [ ] Steps: fetch → merge → content artifacts → validate → swap in. No collaborative filtering
+- [x] Steps: fetch → merge → content artifacts → validate → swap in. No collaborative filtering
       retraining and no dependency on `data/raw/rating.csv`
-- [ ] A full refresh runs on Linux (WSL2 or CI), because the neural builder refuses Windows. On Windows
+- [x] A full refresh runs on Linux (WSL2 or CI), because the neural builder refuses Windows. On Windows
       it stops before fetching and says why; `--dry-run` builds no artifacts and works on both
-- [ ] `requirements-wsl-neural.txt` covers the whole refresh: add `httpx` and `scikit-learn==1.5.2`.
+- [x] `requirements-wsl-neural.txt` covers the whole refresh: add `httpx` and `scikit-learn==1.5.2`.
       Unpinned, WSL installed 1.10.0, and the TF-IDF artifact holds a pickled scikit-learn object. Check
-      that artifacts built there load in the Windows environment
-- [ ] Vector reuse survives staging: the neural builder looks for stored vectors in the folder it writes
+      that artifacts built there load in the Windows environment. They do: a full default run in WSL, on a
+      scratch copy, passed the smoke check on Windows
+- [x] Vector reuse survives staging: the neural builder looks for stored vectors in the folder it writes
       to, so an empty staging folder would encode everything. A test covers it
-- [ ] The catalog and all three artifacts swap in together. `publish_artifact` swaps one family at a
+- [x] The catalog and all three artifacts swap in together. `publish_artifact` swaps one family at a
       time, which is not enough on its own
-- [ ] Synopsis artifacts are rebuilt only when a title ID or synopsis changed. The builders write a new
+- [x] Synopsis artifacts are rebuilt only when a title ID or synopsis changed. The builders write a new
       timestamped file even when nothing did, which would add LFS storage every month
-- [ ] Options: `--dry-run`, `--seasons N`, `--from-year Y`, `--min-members`,
+- [x] Options: `--dry-run`, `--seasons N`, `--from-year Y`, `--min-members`,
       `--min-members-upcoming`. The default covers the last 8 seasons plus upcoming titles
-- [ ] A 404 (`MalNotFoundError`) means "nothing listed yet" only for a season that has not started;
+- [x] A 404 (`MalNotFoundError`) means "nothing listed yet" only for a season that has not started;
       for a current or past season it stops the run. A test covers both
-- [ ] List which derived files the app or evaluation scripts read; refresh the ones the app needs
+- [x] Each run also reads the 4 seasons ahead. Two titles above the cutoff that premiered early (65323,
+      62978) were listed only under winter 2027, not under fall 2026 or the upcoming ranking
+- [x] List which derived files the app or evaluation scripts read; refresh the ones the app needs
       and leave evaluation inputs untouched
-- [ ] Synopsis guard in `src/data/catalog_merge.py`, with a test: keep the stored synopsis when MAL's
+- [x] Synopsis guard in `src/data/catalog_merge.py`, with a test: keep the stored synopsis when MAL's
       is less than half its length, and list those titles in the report. In the Task 1.2 trial this
       was one title (57066, DanMachi season 5: 730 characters against a 73-character stub)
-- [ ] Validation gates, any failure leaves current files untouched: unique IDs, no blank titles,
+- [x] Validation gates, any failure leaves current files untouched: unique IDs, no blank titles,
       row count never falls, no more than a set share of existing rows changed, field coverage of
-      new rows at or above a floor, artifact IDs match the catalog
-- [ ] The changed-rows gate ignores score, rank, popularity, and members: in the Task 1.2 trial all
+      new rows at or above a floor, artifact IDs match the catalog. The 114 rows that are already blank
+      are allowed until Task 3.1 repairs them; any other blank title fails
+- [x] The changed-rows gate ignores score, rank, popularity, and members: in the Task 1.2 trial all
       1,051 matched titles had a new member count
-- [ ] Writes a Markdown change report with titles, not only IDs. Music and Hentai exclusions are named
+- [x] The gate counts replaced values, not filled ones, as a share of the existing titles in the listings;
+      the limit is 70%. As a share of the whole catalog it could never fire: the 2017 backfill matches
+      only 8% of it. Measured: 10% for 2017 onward, 44% for the last 8 seasons (mostly airing shows)
+- [x] Writes a Markdown change report with titles, not only IDs. Music and Hentai exclusions are named
       when they are above the cutoff; other skips are counts by reason (the trial skipped 8,302)
-- [ ] Demo profiles are frozen: a refresh never rebuilds them, and the builder is tested on a small
+- [x] Demo profiles are frozen: a refresh never rebuilds them, and the builder is tested on a small
       fixture instead of the live catalog (G10). The Task 0.2 comparison needs their ratings unchanged
-- [ ] Jikan scripts move to `scripts/archive/`; `make refresh-*` targets and docs updated
-- [ ] Tests: a failed gate leaves files unchanged; a dry run writes nothing
-- [ ] Tests + ruff green
+- [x] Jikan scripts move to `scripts/archive/`; `make refresh-*` targets and docs updated
+- [x] Tests: a failed gate leaves files unchanged; a dry run writes nothing
+- [x] Tests + ruff green
 
 ---
 
@@ -394,6 +401,7 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 - The change report from Task 2.2
 - `src/app/quality_filters.py` (which new titles the app would hide anyway)
+- `src/data/catalog_merge.py`, `src/data/catalog_refresh.py`, `scripts/refresh_catalog.py`
 
 **Validation Commands:**
 
@@ -409,6 +417,13 @@ python scripts/refresh_catalog.py --dry-run --from-year 2017
 - [ ] `src/data/mal_client.py` gains a lookup of one title by ID, with tests. The listings cannot
       reach the blank rows. Here a 404 means MAL no longer has the title
 - [ ] The 114 blank rows (G4) are looked up. Those MAL still has are repaired; the rest are listed
+- [ ] The refresh command does that lookup, so repaired rows go through the same merge, gates and swap.
+      Tests cover it
+- [ ] If the owner removes rows that cannot be repaired, the "row count never falls" gate accepts exactly
+      those listed IDs and no others. Once no blank row is left, `catalog_problems` stops allowing them
+- [ ] A finished title never goes back to "Not yet aired": the stored status is kept and the title is
+      listed in the report, with a test. Seen in Task 2.2: 10639, Deva Zan, stored as finished with a 2010
+      start date
 - [ ] **Owner:** confirm keeping the 7 titles that started in 2011–2016. They pass the cutoff and are
       missing from the catalog, so the default is to keep them
 - [ ] **Owner:** confirm the cutoffs, using the Task 2.4 findings, and decide what to do with
@@ -438,12 +453,15 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 **Checklist:**
 
-- [ ] **Owner:** set `MAL_CLIENT_ID` in WSL; it was not visible to a WSL login shell on 2026-12-30
+- [ ] `MAL_CLIENT_ID` reaches WSL. Setting it there is optional: `WSLENV=MAL_CLIENT_ID/u` passes the
+      Windows value to a single run, as in the Task 2.2 trial
 - [ ] Snapshot compared in two steps, so each change in results has a known cause: first with only the
       updates to existing titles, then with the new titles added. The first step alone fills `type`
       on about 740 rows and changes about 86 synopses, and both feed the scoring. Three
       entries already differ from the baseline because of Task 2.1: 61942 and 54863 entered
       `cowboy_bebop`, and 56009 entered `one_piece`
+- [ ] Both steps run on a scratch copy before the real refresh. For the first, set `--min-members` and
+      `--min-members-upcoming` to 999999999, so no title is added; for the second, use the agreed cutoffs
 - [ ] New titles in each top 20 stay within the limit set in Task 2.4
 - [ ] Comparison reviewed: titles entering each top 20 make sense for the seed. If results look
       wrong, stop and report rather than adjusting ranking weights
@@ -452,6 +470,8 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
       they show how new titles behave as seeds
 - [ ] At least 5 new popular titles work as seeds and give sensible results
 - [ ] New titles reach results in all three modes, including titles with no score yet
+- [ ] The 70% limit on replaced values is checked again with a default dry run after the backfill, and the
+      new share recorded. It was set with 178 existing titles matched; about 1,070 will match then
 - [ ] Peak memory and query time compared with the baseline and with Streamlit Cloud's limit
 - [ ] Published evaluation numbers unchanged; docs say they were measured on the earlier catalog
 - [ ] Catalog size updated in `README.md`, `docs/MODEL_CARD.md`, and `docs/data_catalog.md`
@@ -471,7 +491,8 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 - `.github/workflows/ci.yml`, `smoke.yml` (LFS caching), `keep-awake.yml` (schedule pattern)
 - `docs/DEPLOYMENT.md` § Artifact smoke check (LFS bandwidth cost)
-- `requirements-wsl-neural.txt`
+- `requirements-wsl-neural.txt`, `requirements-dev.txt`
+- `scripts/refresh_catalog.py`
 
 **Validation Commands:**
 
@@ -488,9 +509,14 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 - [ ] CPU-only torch, with the embedding model and LFS objects cached. Set `OMP_NUM_THREADS` to the
       runner's core count: the builder defaults to one thread, and a full encode took 9 minutes on six
 - [ ] Tests, lint, and the smoke check run inside this workflow: a pull request opened with the
-      default token does not trigger the CI workflow
-- [ ] Opens or updates a single pull request containing the change report. Never pushes to main
-- [ ] No pull request when nothing meaningful changed; score and member drift alone does not count
+      default token does not trigger the CI workflow. They need `requirements-dev.txt`, installed without
+      moving the versions pinned in `requirements-wsl-neural.txt`
+- [ ] Opens or updates a single pull request. Never pushes to main. Its description holds the counts, the
+      gate results and a link to `reports/catalog_refresh.md`, not the full report: GitHub allows 65,536
+      characters, and a report with 574 new titles had 52,234
+- [ ] No pull request when nothing meaningful changed; score and member drift alone does not count.
+      `refresh_catalog.py` gives the workflow a signal for this, with a test: today it rewrites the
+      catalog and exits 0 for drift alone
 - [ ] A failure is visible: the run goes red, and an unknown label is named in the summary
 - [ ] Check current GitHub LFS storage and bandwidth limits against one release a month
 - [ ] Tests + ruff green
