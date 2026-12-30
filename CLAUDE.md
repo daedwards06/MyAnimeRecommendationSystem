@@ -43,6 +43,17 @@ this protocol exactly:
 - Never check off "Tests + ruff green" (or equivalent) on the task's own Validation Commands
   alone — it requires the Step 3 CI-equivalent run to have actually been shown passing.
 
+### Step 5 — Carry findings forward
+After the task validates, reread the remaining tasks in the plan against what this one showed.
+- Look for: assumptions that proved wrong, steps that would now block or fail, missing
+  prerequisites or preflight files, limits to re-measure, and items already done or no longer needed.
+- Edit the plan directly for corrections and additions that follow from evidence. Add them as
+  unchecked items and say what was seen and in which task.
+- Do not edit, but ask, when a change would alter scope, task order, cutoffs, an **Owner** decision,
+  or how the product behaves. Give a recommendation with each question.
+- Do not add ideas that no finding supports. If nothing needs to change, say so in one line.
+- End the task summary with a "Plan changes" section: what was edited, and what needs a decision.
+
 ---
 
 ## Plan Files
