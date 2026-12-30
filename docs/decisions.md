@@ -49,6 +49,7 @@ Also observed, for Task 1.1:
 - `rating` is absent for 321 of 612 upcoming titles, so the Rx exclusion cannot rely on it alone.
   In both listings the count of Rx titles equals the count of titles labeled Hentai.
 - `genres`, `source` and `main_picture` can be absent, not only empty.
+- A future season with no titles yet returns 404 (fall 2027), not an empty list. Seen in Task 1.1.
 
 **Terms for the owner to weigh.** From the
 [API agreement](https://myanimelist.net/static/apiagreement.html) (last modified 2019-08-08); this

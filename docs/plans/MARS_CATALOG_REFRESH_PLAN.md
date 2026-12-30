@@ -162,18 +162,18 @@ python -m pytest -q tests/test_mal_client.py tests/test_mal_normalize.py
 
 **Checklist:**
 
-- [ ] `src/data/mal_client.py`: season and ranking listings, follows paging to the end, sequential
+- [x] `src/data/mal_client.py`: season and ranking listings, follows paging to the end, sequential
       requests with a delay, honors `Retry-After`, bounded retries, clear error on 401/403
-- [ ] `src/data/mal_normalize.py`: maps a MAL record to the current parquet columns, including
+- [x] `src/data/mal_normalize.py`: maps a MAL record to the current parquet columns, including
       `type`, `status`, and `source_material` in the catalog's existing spellings ("TV", "Finished
       Airing", "Light novel")
-- [ ] Label table: the 21 genres, 52 themes, and 5 demographics now in the catalog (no overlap
+- [x] Label table: the 21 genres, 52 themes, and 5 demographics now in the catalog (no overlap
       between groups). An unmapped label raises an error that names it and an example title
-- [ ] Partial dates ("2026", "2026-10") parse without inventing a precise date in the UI
-- [ ] `poster_url` filled from the MAL picture, so new cards have a poster without a local thumbnail
-- [ ] Tests: paging, retry, 404, unknown label, partial date, missing synopsis, and client ID
+- [x] Partial dates ("2026", "2026-10") parse without inventing a precise date in the UI
+- [x] `poster_url` filled from the MAL picture, so new cards have a poster without a local thumbnail
+- [x] Tests: paging, retry, 404, unknown label, partial date, missing synopsis, and client ID
       absent from error text
-- [ ] Tests + ruff green
+- [x] Tests + ruff green
 
 ---
 
@@ -199,9 +199,17 @@ python -m pytest -q tests/test_catalog_merge.py
       (new catalog, change report)
 - [ ] Existing titles: update status, episodes, dates, score, rank, popularity, members, and
       synopsis; keep the stored value when the fetched one is empty
+- [ ] Existing titles: fill `type`, `source_material`, `title_english`, and `poster_url` when the
+      stored value is empty (855 rows have no `type`, including Frieren). "Unknown" never replaces
+      a known value
+- [ ] Existing titles: `genres`, `themes`, and `demographics` stay as stored. MAL's labels have
+      changed since, and updating them would change current recommendations (see Phase 5). Rows with
+      no title are the exception: Task 3.1 repairs them in full
 - [ ] `producers`, `streaming`, and image columns are never blanked
 - [ ] New titles: apply the cutoffs and exclusions. A title already in the catalog is never removed
       for falling below a cutoff
+- [ ] Rx exclusion for new titles uses the Hentai label: rows carry no rating, and MAL often omits it
+      for upcoming titles. The two counts matched in both listings checked in Task 0.1
 - [ ] Column names, types, and row order are stable; `anime_id` is unique
 - [ ] Change report: added, updated by field, skipped by reason
 - [ ] Tests cover each rule, plus: merging the same data twice changes nothing
@@ -271,6 +279,8 @@ git status --short        # Expect: no change under data/ or models/
       retraining and no dependency on `data/raw/rating.csv`
 - [ ] Options: `--dry-run`, `--seasons N`, `--from-year Y`, `--min-members`,
       `--min-members-upcoming`. The default covers the last 8 seasons plus upcoming titles
+- [ ] A 404 (`MalNotFoundError`) means "nothing listed yet" only for a season that has not started;
+      for a current or past season it stops the run. A test covers both
 - [ ] List which derived files the app or evaluation scripts read; refresh the ones the app needs
       and leave evaluation inputs untouched
 - [ ] Validation gates, any failure leaves current files untouched: unique IDs, no blank titles,
@@ -337,6 +347,8 @@ python scripts/refresh_catalog.py --dry-run --from-year 2017
 
 - [ ] Count is compared with the table above; a difference over 10% is explained before going on
 - [ ] Report lists the 50 largest additions, counts by year and type, and synopsis coverage
+- [ ] `src/data/mal_client.py` gains a lookup of one title by ID, with tests. The listings cannot
+      reach the blank rows. Here a 404 means MAL no longer has the title
 - [ ] The 114 blank rows (G4) are looked up. Those MAL still has are repaired; the rest are listed
 - [ ] **Owner:** confirm the cutoffs, and decide what to do with blank rows that cannot be
       repaired (74 of the 114 have ratings, so removing them is not a cosmetic change)
@@ -446,6 +458,8 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 - **Streaming links for new titles.** MAL does not supply them. Only 15% of current titles have any.
 - **Lower the cutoff to 1,000 members.** About 1,600 more titles, with fewer usable synopses.
 - **Refresh pre-2017 titles.** The same season endpoint covers them; useful for current scores.
+- **Refresh labels on existing titles.** Stored genres and themes drift from MAL's (Frieren is now
+  also "Award Winning"). Updating them changes current results, so compare against a snapshot.
 - **Fill short lists.** 9 of the 12 baseline seed queries return 17–19 titles, not 20. Removing banned
   genres before the cut would fix it, but it changes current results, so keep it out of the backfill.
 - **Newer ratings data.** The only way new titles gain collaborative-filtering signal. It would mean
