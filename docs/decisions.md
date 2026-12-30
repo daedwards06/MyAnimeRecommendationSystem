@@ -5,6 +5,70 @@ and what would change the answer. Newest first.
 
 ---
 
+## 2026-12-30 — Catalog metadata moves from Jikan to MAL's official API v2
+
+**Status:** Source chosen; live contract checked 2026-12-30. Source: Task 0.1 of
+[MARS_CATALOG_REFRESH_PLAN.md](plans/MARS_CATALOG_REFRESH_PLAN.md).
+
+**Context.** The catalog effectively stops in 2016, and Jikan, the source its refresh command
+depends on, was discontinued on 2026-10-01.
+
+**Decision.** Use MyAnimeList's (MAL) API v2, read with a client ID and no user login. Its season
+endpoint returns up to 500 titles a call. `scripts/probe_mal_api.py` checks the live contract and
+writes nothing.
+
+**Rejected.**
+- **Tenrai.** Same format as Jikan, but its terms ban using its data to develop ML models from
+  2027-01-01.
+- **AniList.** Its terms prohibit mass collection.
+
+**Contract.** The middle column is from the
+[API reference](https://myanimelist.net/apiconfig/references/api/v2), read 2026-12-30. The last
+column is what the probe saw for winter 2024 (365 titles) and the upcoming ranking (612 titles).
+
+| Question | Documented | Observed |
+| -------- | ---------- | ---------- |
+| `nsfw` | `true` or `false`; "some APIs" hide such titles by default. The season endpoint does not list the parameter. Titles are marked white, gray or black | Honored. Omitting it equals `false`, which hid all 31 gray titles; 19 of them are not Rx. Requests must send `nsfw=true` |
+| Continuing shows in a season | Not stated | Listed: 76 of 365 started in another season |
+| Partial dates | `2017-10-23`, `2017-10` or `2017` | All three occur; an unknown date is absent |
+| Missing synopsis | Nullable | Empty string (55 of 365) |
+| Rate limit | No number published; 403 is described as "DoS detected etc." | No rate-limit headers |
+| Upcoming titles with no start date | `start_date` is nullable; the `upcoming` ranking exists | Listed: 288 of 612 have no start date |
+
+Also documented, for the normalizer: `mean` and `rank` are left out when they cannot be
+calculated, an unknown episode count is 0, and genres arrive as one flat list with no split into
+genres, themes and demographics.
+
+Observed with a dummy ID: an invalid client ID returns HTTP 400 ("Invalid client id"), not the
+documented 401, so the client in Task 1.1 has to treat that 400 as an access error.
+
+Also observed, for Task 1.1:
+- Every label in both listings already exists in the catalog.
+- Values missing from the reference: media types `pv`, `cm` and `tv_special`; sources `web_novel`
+  and `mixed_media`.
+- `rating` is absent for 321 of 612 upcoming titles, so the Rx exclusion cannot rely on it alone.
+  In both listings the count of Rx titles equals the count of titles labeled Hentai.
+- `genres`, `source` and `main_picture` can be absent, not only empty.
+
+**Terms for the owner to weigh.** From the
+[API agreement](https://myanimelist.net/static/apiagreement.html) (last modified 2019-08-08); this
+is a reading of it, not legal advice.
+- Section 3(a)(xii) bars altering MAL content without written authorization. This project sorts
+  labels into columns and derives text features from synopses.
+- Section 2(a) licenses the API "solely for your internal business purposes", and commercial use
+  needs written authorization. The demo is public and non-commercial.
+- Section 3(e) requires removing content within 24 hours of a request. Section 12 requires erasing
+  the API and MAL's marks on termination; it does not name MAL content. Committed parquets stay in
+  git history, so removing content fully would mean rewriting that history.
+- Section 3(c) bars storing user-generated content on a server. The agreement does not say whether
+  aggregate scores or member-written synopses count.
+- It does not mention machine learning.
+
+**What would change this.** The owner declining the agreement, MAL restricting or charging for
+access (section 6 allows both), or a live response that contradicts the table above.
+
+---
+
 ## 2026-10-20 — UI redesign closed: what shipped, what was deferred
 
 **Status:** Closed. Source: Task 4.2 of [MARS_UI_REDESIGN_PLAN.md](plans/MARS_UI_REDESIGN_PLAN.md);

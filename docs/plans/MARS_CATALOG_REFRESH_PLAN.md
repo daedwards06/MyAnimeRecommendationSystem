@@ -96,18 +96,18 @@ python scripts/probe_mal_api.py --season 2024 winter
 
 **Checklist:**
 
-- [ ] **Owner:** read the [MAL API agreement](https://myanimelist.net/static/apiagreement.html).
+- [x] **Owner:** read the [MAL API agreement](https://myanimelist.net/static/apiagreement.html).
       Points to weigh: non-commercial use, the clause against altering MAL content (this plan
       sorts genre labels into columns), and deletion of data on termination
-- [ ] **Owner:** register an app at <https://myanimelist.net/apiconfig> and set `MAL_CLIENT_ID`
+- [x] **Owner:** register an app at <https://myanimelist.net/apiconfig> and set `MAL_CLIENT_ID`
       locally
-- [ ] `scripts/probe_mal_api.py`: read-only; reports count, paging, and field coverage for a season
-- [ ] Confirm and record: `nsfw` parameter behavior, whether a season lists continuing shows,
+- [x] `scripts/probe_mal_api.py`: read-only; reports count, paging, and field coverage for a season
+- [x] Confirm and record: `nsfw` parameter behavior, whether a season lists continuing shows,
       partial date formats, how a missing synopsis is returned, any published rate limit
-- [ ] Confirm whether upcoming titles with no start date appear in
+- [x] Confirm whether upcoming titles with no start date appear in
       `/anime/ranking?ranking_type=upcoming`
-- [ ] `docs/decisions.md`: dated entry for the source choice and the rejected alternatives
-- [ ] Tests + ruff green
+- [x] `docs/decisions.md`: dated entry for the source choice and the rejected alternatives
+- [x] Tests + ruff green
 
 ---
 
