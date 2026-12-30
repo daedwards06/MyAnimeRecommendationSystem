@@ -1,0 +1,446 @@
+# MARS Catalog Refresh Plan — MAL API Source, Backfill, and a Monthly Pull Request
+
+> Generated: 2026-12-30 | Scope: replace the dead Jikan source, add the missing 2017+ titles, and
+> keep the catalog current automatically
+> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 10 tasks + a deferred list
+> Owner: data scientist; steps only the owner can do are marked **Owner**
+
+---
+
+## Why this plan exists
+
+The catalog effectively stops in 2016. The refresh command that should fix that
+(`scripts/refresh_catalog.py`) depends on Jikan, whose public API was discontinued on
+2026-10-01, and it had defects that kept it from working well even before then.
+
+### Measured gap (2026-12-30)
+
+Counted against `data/processed/anime_metadata.parquet` from a complete listing of MyAnimeList
+(MAL) titles that started airing in 2017 or later. Music videos and Rx-rated titles are excluded.
+
+| MAL members | Missing titles | Synopsis of 100+ characters | Not yet aired |
+| ----------- | -------------: | --------------------------: | ------------: |
+| Any         | 8,296 | 59% | 314 |
+| 1,000+      | 4,164 | 75% | 218 |
+| 5,000+      | 2,586 | 82% | 131 |
+| 10,000+     | 2,010 | 84% |  92 |
+
+Missing titles with 5,000+ members, by start year: 2017: 261, 2018: 384, 2019: 249, 2020: 199,
+2021: 244, 2022: 220, 2023: 229, 2024: 196, 2025: 199, 2026: 276, 2027: 125, 2028: 4.
+
+### Findings
+
+| Finding | Evidence |
+| ------- | -------- |
+| G1 The metadata source is gone | Shutdown notice in the `Ervie/jikan.net` README; `api.jikan.moe` times out |
+| G2 Discovery reads only page 1 (25 titles) of each season; winter 2024 has 192 | `discover_season`, `discover_seasons_now`, `discover_seasons_upcoming` in `scripts/discover_new_ids.py`; `fetch_season` in `scripts/fetch_jikan.py` |
+| G3 Existing titles never update: discovery excludes known IDs and the fetcher prefers its JSON cache. Of 950 existing 2017+ titles compared, 64 have a different status now | `--exclude-processed` in `scripts/refresh_catalog.py`; the `raw_path.exists()` branch in `fetch_jikan.py` |
+| G4 A 404 is stored as an empty row. 114 catalog rows have no title; 74 of those have ratings | `fetch_json` returns `{"data": {}}`, which is normalized and appended |
+| G5 A refresh leaves two stems for each synopsis family. Neither has a preferred stem, so the loader treats the choice as ambiguous and does not load the family | `_OPTIONAL_FAMILIES` and `_alias_optional_family` in `src/app/artifacts_loader.py` |
+| G6 Neural embeddings are not part of the refresh, and the builder refuses to run outside WSL, which includes a GitHub runner. 25 catalog titles have no neural vector | `_is_wsl` in `scripts/build_synopsis_neural_embeddings_artifact.py` |
+| G7 The neural builder calls `astype(str)` before `fillna("")`, so a missing synopsis is embedded as the word "None" instead of the intended zero vector | Same script, "Text policy" block |
+| G8 The refresh retrains collaborative filtering on an unchanged ratings snapshot, and needs `data/raw/rating.csv` (git-ignored, 111 MB), so it cannot run in CI | Steps 3 and 6 of `refresh_catalog.py`; `scripts/build_features.py` |
+
+### Decisions taken up front
+
+- **Source: MAL's official API v2.** Its season endpoint returns up to 500 titles a call.
+  Rejected: Tenrai (same format as Jikan, but its terms ban use of its data to develop ML models
+  from 2027-01-01) and AniList (its terms prohibit mass collection).
+- **Cutoffs, both configurable:** 5,000 members; 1,000 for titles that have not aired. On the
+  counts above that is about 2,670 new titles (2,586 plus 87 more upcoming ones).
+- **Exclusions for new titles:** music videos and Rx-rated titles. Existing rows are not removed.
+- **Models stay frozen.** SVD, item-kNN, the learned reranker, the blend weights, and every
+  published evaluation number are out of scope. New titles have no ratings, so they are
+  recommended from content only.
+- **Monthly, not weekly.** Each release adds roughly 35 MB of LFS objects plus a 7 MB parquet to
+  git history. Seasons change quarterly, so monthly is current enough. It can also run on demand.
+- **Nothing reaches the live app unreviewed.** Automation opens a pull request; the owner merges.
+
+---
+
+## Principles for this plan
+
+1. **No silent blanks.** A failed, empty, or partial response never overwrites or appends a row.
+2. **Merge, never replace.** MAL supplies no producers or streaming links. A refresh keeps the
+   stored values for any field the source does not supply, or supplies empty.
+3. **Unknown labels stop the run.** Labels map to columns through a fixed table; no guessing.
+4. **All or nothing.** Outputs are built in a staging folder, validated, then swapped in.
+5. **Existing recommendations are watched.** Every data change reports what moved in fixed seed
+   queries before it is accepted.
+6. **Secrets stay secret.** The client ID comes from the `MAL_CLIENT_ID` environment variable and
+   never appears in code, logs, fixtures, or error messages.
+7. **Tests never use the network.** They run on small synthetic fixtures.
+8. **Green gate every task.** Full test suite green and `ruff check src/ tests/ app/` at 0.
+
+---
+
+# Phase 0 — Access and Baseline
+
+## Task 0.1: MAL API Access and Contract Check
+
+**Why:** Everything depends on this source, and a few of its behaviors are assumptions until a
+real response is seen.
+
+**Preflight Files:**
+
+- `scripts/fetch_jikan.py` (`normalize_record` defines the current row shape)
+- `docs/DATA_SOURCES.md` (source, etiquette, and licensing sections)
+- `.gitignore` (confirm `.env` is ignored)
+
+**Validation Commands:**
+
+```
+python scripts/probe_mal_api.py --season 2024 winter
+# Expect: title count, fields present, distinct labels, any unmapped label; no client ID printed
+```
+
+**Checklist:**
+
+- [ ] **Owner:** read the [MAL API agreement](https://myanimelist.net/static/apiagreement.html).
+      Points to weigh: non-commercial use, the clause against altering MAL content (this plan
+      sorts genre labels into columns), and deletion of data on termination
+- [ ] **Owner:** register an app at <https://myanimelist.net/apiconfig> and set `MAL_CLIENT_ID`
+      locally
+- [ ] `scripts/probe_mal_api.py`: read-only; reports count, paging, and field coverage for a season
+- [ ] Confirm and record: `nsfw` parameter behavior, whether a season lists continuing shows,
+      partial date formats, how a missing synopsis is returned, any published rate limit
+- [ ] Confirm whether upcoming titles with no start date appear in
+      `/anime/ranking?ranking_type=upcoming`
+- [ ] `docs/decisions.md`: dated entry for the source choice and the rejected alternatives
+- [ ] Tests + ruff green
+
+---
+
+## Task 0.2: Recommendation Baseline
+
+**Why:** Adding about 20% more titles changes results for existing queries. Without a before-state,
+nobody can tell an improvement from a regression.
+
+**Preflight Files:**
+
+- `scripts/smoke_artifacts.py` (runs the real pipeline without Streamlit)
+- `scripts/compare_golden_top20.py`, `scripts/evaluate_phase4_golden.py` (reuse, do not fork)
+- `docs/DEPLOYMENT.md` § Performance and memory
+
+**Validation Commands:**
+
+```
+python scripts/smoke_artifacts.py --profile-memory
+python scripts/snapshot_recommendations.py --out docs/catalog_refresh/baseline.json
+```
+
+**Checklist:**
+
+- [ ] `scripts/snapshot_recommendations.py`: top 20 for at least 10 fixed seeds and each demo
+      profile, plus a `--compare` mode reporting overlap and which titles entered or left
+- [ ] Two runs on unchanged data give identical output
+- [ ] Record peak memory and query time in the same file
+- [ ] Tests + ruff green
+
+---
+
+# Phase 1 — Ingestion
+
+## Task 1.1: MAL Client and Normalizer
+
+**Why:** Replaces the Jikan fetcher (G1), reads every page (G2), and handles errors without
+writing blanks (G4).
+
+**Preflight Files:**
+
+- `scripts/fetch_jikan.py`, `scripts/discover_new_ids.py` (behavior being replaced)
+- `src/data/cleaning.py` (how list columns are consumed)
+- `src/app/metadata_features.py`, `src/app/scoring_pipeline.py` (genre, theme, demographic use)
+
+**Validation Commands:**
+
+```
+python -m pytest -q tests/test_mal_client.py tests/test_mal_normalize.py
+```
+
+**Checklist:**
+
+- [ ] `src/data/mal_client.py`: season and ranking listings, follows paging to the end, sequential
+      requests with a delay, honors `Retry-After`, bounded retries, clear error on 401/403
+- [ ] `src/data/mal_normalize.py`: maps a MAL record to the current parquet columns, including
+      `type`, `status`, and `source_material` in the catalog's existing spellings ("TV", "Finished
+      Airing", "Light novel")
+- [ ] Label table: the 21 genres, 52 themes, and 5 demographics now in the catalog (no overlap
+      between groups). An unmapped label raises an error that names it and an example title
+- [ ] Partial dates ("2026", "2026-10") parse without inventing a precise date in the UI
+- [ ] `poster_url` filled from the MAL picture, so new cards have a poster without a local thumbnail
+- [ ] Tests: paging, retry, 404, unknown label, partial date, missing synopsis, and client ID
+      absent from error text
+- [ ] Tests + ruff green
+
+---
+
+## Task 1.2: Merge Rules
+
+**Why:** Existing titles must be updated (G3) without losing the fields MAL does not provide.
+
+**Preflight Files:**
+
+- `src/app/constants.py` (`MIN_METADATA_COLUMNS`)
+- `src/app/components/cards.py` (streaming display and poster fallback)
+- `src/data/persist.py`
+
+**Validation Commands:**
+
+```
+python -m pytest -q tests/test_catalog_merge.py
+```
+
+**Checklist:**
+
+- [ ] `src/data/catalog_merge.py`: a pure function from (current catalog, fetched rows, cutoffs) to
+      (new catalog, change report)
+- [ ] Existing titles: update status, episodes, dates, score, rank, popularity, members, and
+      synopsis; keep the stored value when the fetched one is empty
+- [ ] `producers`, `streaming`, and image columns are never blanked
+- [ ] New titles: apply the cutoffs and exclusions. A title already in the catalog is never removed
+      for falling below a cutoff
+- [ ] Column names, types, and row order are stable; `anime_id` is unique
+- [ ] Change report: added, updated by field, skipped by reason
+- [ ] Tests cover each rule, plus: merging the same data twice changes nothing
+- [ ] Tests + ruff green
+
+---
+
+# Phase 2 — Artifacts
+
+## Task 2.1: Synopsis Artifacts That Can Be Refreshed
+
+**Why:** Fixes the ambiguous stems (G5), the WSL restriction (G6), and the "None" embeddings (G7).
+
+**Preflight Files:**
+
+- `src/app/artifacts_loader.py` (`_select_model_stem`, `_OPTIONAL_FAMILIES`)
+- `scripts/build_synopsis_tfidf_artifact.py`, `scripts/build_synopsis_embeddings_artifact.py`,
+  `scripts/build_synopsis_neural_embeddings_artifact.py`
+- `src/app/synopsis_tfidf.py`, `src/app/synopsis_embeddings.py`,
+  `src/app/synopsis_neural_embeddings.py`
+- `requirements-wsl-neural.txt`
+
+**Validation Commands:**
+
+```
+python -m pytest -q tests/test_artifacts_loader.py tests/test_synopsis_neural_artifact.py
+python scripts/smoke_artifacts.py
+```
+
+**Checklist:**
+
+- [ ] Neural builder runs on any Linux machine; Windows stays blocked
+- [ ] A missing synopsis produces a zero vector; a test covers `None`, `NaN`, and an empty string
+- [ ] Check the TF-IDF and SVD builders and the loader's `synopsis_snippet` for the same "None"
+      problem, and fix any that have it
+- [ ] Neural builder reuses stored vectors for unchanged text and encodes only new or changed
+      synopses. Reuse requires the same model and preprocessing; record a text hash per title
+- [ ] One stem per family after a rebuild: the new artifact replaces the old one only after it
+      validates
+- [ ] Every catalog ID is present in all three synopsis artifacts, enforced by a check
+- [ ] Tests + ruff green
+
+---
+
+## Task 2.2: One Refresh Command
+
+**Why:** `refresh_catalog.py` rebuilds things that cannot change and needs a file CI does not
+have (G8).
+
+**Preflight Files:**
+
+- `scripts/refresh_catalog.py`, `scripts/build_features.py`, `Makefile`
+- `src/models/data_loader.py`, `src/features/cold_start.py` (consumers of `items.parquet`)
+- `docs/data_catalog.md` § Updating the Catalog
+
+**Validation Commands:**
+
+```
+python scripts/refresh_catalog.py --dry-run --seasons 2
+git status --short        # Expect: no change under data/ or models/
+```
+
+**Checklist:**
+
+- [ ] Steps: fetch → merge → content artifacts → validate → swap in. No collaborative filtering
+      retraining and no dependency on `data/raw/rating.csv`
+- [ ] Options: `--dry-run`, `--seasons N`, `--from-year Y`, `--min-members`,
+      `--min-members-upcoming`. The default covers the last 8 seasons plus upcoming titles
+- [ ] List which derived files the app or evaluation scripts read; refresh the ones the app needs
+      and leave evaluation inputs untouched
+- [ ] Validation gates, any failure leaves current files untouched: unique IDs, no blank titles,
+      row count never falls, no more than a set share of existing rows changed, field coverage of
+      new rows at or above a floor, artifact IDs match the catalog
+- [ ] Writes a Markdown change report
+- [ ] Jikan scripts move to `scripts/archive/`; `make refresh-*` targets and docs updated
+- [ ] Tests: a failed gate leaves files unchanged; a dry run writes nothing
+- [ ] Tests + ruff green
+
+---
+
+# Phase 3 — Backfill
+
+## Task 3.1: Dry Run and Owner Review
+
+**Why:** This is the largest single change to the catalog, so it is reviewed as a list first.
+
+**Preflight Files:**
+
+- The change report from Task 2.2
+- `src/app/quality_filters.py` (which new titles the app would hide anyway)
+
+**Validation Commands:**
+
+```
+python scripts/refresh_catalog.py --dry-run --from-year 2017
+```
+
+**Checklist:**
+
+- [ ] Count is compared with the table above; a difference over 10% is explained before going on
+- [ ] Report lists the 50 largest additions, counts by year and type, and synopsis coverage
+- [ ] The 114 blank rows (G4) are looked up. Those MAL still has are repaired; the rest are listed
+- [ ] **Owner:** confirm the cutoffs, and decide what to do with blank rows that cannot be
+      repaired (74 of the 114 have ratings, so removing them is not a cosmetic change)
+- [ ] Tests + ruff green
+
+---
+
+## Task 3.2: Run the Backfill
+
+**Why:** Puts the missing titles in front of users, with evidence that existing results held up.
+
+**Preflight Files:**
+
+- `docs/catalog_refresh/baseline.json` (Task 0.2)
+- `src/app/constants.py` (quality factor and cold-start thresholds)
+- `tests/test_published_numbers.py`
+
+**Validation Commands:**
+
+```
+python scripts/refresh_catalog.py --from-year 2017
+python scripts/smoke_artifacts.py --profile-memory
+python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseline.json
+```
+
+**Checklist:**
+
+- [ ] Comparison reviewed: titles entering each top 20 make sense for the seed. If results look
+      wrong, stop and report rather than adjusting ranking weights
+- [ ] At least 5 new popular titles work as seeds and give sensible results
+- [ ] New titles reach results in all three modes, including titles with no score yet
+- [ ] Peak memory and query time compared with the baseline and with Streamlit Cloud's limit
+- [ ] Published evaluation numbers unchanged; docs say they were measured on the earlier catalog
+- [ ] Catalog size updated in `README.md`, `docs/MODEL_CARD.md`, and `docs/data_catalog.md`
+- [ ] **Owner:** approve the commit and push, which redeploys the app
+- [ ] After deploy: `python scripts/check_live_app.py` passes
+- [ ] Tests + ruff green
+
+---
+
+# Phase 4 — Automation
+
+## Task 4.1: Monthly Refresh Workflow
+
+**Why:** This is the goal: the catalog stays current without anyone remembering to run a script.
+
+**Preflight Files:**
+
+- `.github/workflows/ci.yml`, `smoke.yml` (LFS caching), `keep-awake.yml` (schedule pattern)
+- `docs/DEPLOYMENT.md` § Artifact smoke check (LFS bandwidth cost)
+- `requirements-wsl-neural.txt`
+
+**Validation Commands:**
+
+```
+# From the Actions tab: run "Catalog refresh" with dry_run = true, then false
+```
+
+**Checklist:**
+
+- [ ] `.github/workflows/catalog-refresh.yml`: monthly schedule plus manual run with a `dry_run`
+      input; one run at a time; minimum permissions
+- [ ] **Owner:** add the `MAL_CLIENT_ID` repository secret, and allow GitHub Actions to create pull
+      requests (Settings → Actions → General)
+- [ ] CPU-only torch, with the embedding model and LFS objects cached
+- [ ] Tests, lint, and the smoke check run inside this workflow: a pull request opened with the
+      default token does not trigger the CI workflow
+- [ ] Opens or updates a single pull request containing the change report. Never pushes to main
+- [ ] No pull request when nothing meaningful changed; score and member drift alone does not count
+- [ ] A failure is visible: the run goes red, and an unknown label is named in the summary
+- [ ] Check current GitHub LFS storage and bandwidth limits against one release a month
+- [ ] Tests + ruff green
+
+---
+
+## Task 4.2: Documentation
+
+**Why:** The docs still describe Jikan as the live source.
+
+**Preflight Files:**
+
+- `docs/DATA_SOURCES.md`, `docs/data_catalog.md`, `data/README.md`, `docs/MODEL_CARD.md`,
+  `docs/WRITEUP.md`, `docs/DEPLOYMENT.md`
+
+**Validation Commands:**
+
+```
+grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or intentional
+```
+
+**Checklist:**
+
+- [ ] Source, terms, attribution, and refresh schedule updated; Jikan described as the original,
+      discontinued source
+- [ ] Runbook: review and merge a refresh, run one by hand, add a new label, roll one back
+- [ ] Model card: titles added after the ratings snapshot are recommended from content only
+- [ ] `docs/decisions.md`: closing entry with the measured before and after
+- [ ] Tests + ruff green
+
+---
+
+# Phase 5 — Optional and Deferred
+
+- **Streaming links for new titles.** MAL does not supply them. Only 15% of current titles have any.
+- **Lower the cutoff to 1,000 members.** About 1,600 more titles, with fewer usable synopses.
+- **Refresh pre-2017 titles.** The same season endpoint covers them; useful for current scores.
+- **Newer ratings data.** The only way new titles gain collaborative-filtering signal. It would mean
+  retraining and republishing the evaluation, so it needs its own plan.
+
+---
+
+## Execution Order
+
+```
+Phase 0  0.1 access + contract → 0.2 baseline
+Phase 1  1.1 client + normalizer → 1.2 merge rules
+Phase 2  2.1 synopsis artifacts → 2.2 refresh command
+Phase 3  3.1 dry run (owner reviews) → 3.2 backfill
+Phase 4  4.1 workflow → 4.2 docs
+Phase 5  as decided
+```
+
+0.1 blocks 1.1. 0.2 and 2.1 do not need the client ID and can start while it is pending; 0.2 must
+finish before 2.1 changes any served artifact.
+
+## Cut Line
+
+| Tier | Tasks | Ships as |
+| ---- | ----- | -------- |
+| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 3.1, 3.2 | A current catalog and a refresh command that works |
+| **Strong** | 4.1, 4.2 | Refreshes arrive as a monthly pull request; docs match reality |
+| **Nice to have** | Phase 5 | Wider coverage and richer fields |
+
+## Success Criteria
+
+1. Every non-music, non-Rx title from 2017 onward above the cutoff is in the catalog, or is listed
+   in the report with the reason it was skipped.
+2. No existing title lost a producer, streaming link, or poster.
+3. Every catalog title is present in all three synopsis artifacts, and each family loads.
+4. A refresh that fails at any step leaves the served files exactly as they were.
+5. A monthly run opens a reviewed, tested pull request with no manual steps before the merge.
+6. Published evaluation numbers, trained models, and blend weights are unchanged.
+7. Full test suite green and `ruff check src/ tests/ app/` at 0 after every task.
