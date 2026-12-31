@@ -305,7 +305,7 @@ def mock_scoring_context(
         seed_ranking_mode="completion",
         genre_filter=[],
         type_filter=[],
-        year_range=(1960, 2025),
+        year_range=None,
         sort_by="Match score",
         default_sort_for_mode="Match score",
         n_requested=10,

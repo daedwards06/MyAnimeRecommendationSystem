@@ -17,6 +17,7 @@ from app.state import ratings_signature, reset_filters
 from src.app.constants import DEFAULT_TOP_N, SEED_RANKING_MODE
 from src.app.diversity import build_user_genre_hist
 from src.app.recommender import choose_weights
+from src.app.year_filter import YearRange, catalog_year_limits, narrowed_year_range
 
 # ── Return type ──────────────────────────────────────────────────────────────
 
@@ -34,7 +35,7 @@ class SidebarResult:
     weights: dict = field(default_factory=dict)
     genre_filter: list[str] = field(default_factory=list)
     type_filter: list[str] = field(default_factory=list)
-    year_range: tuple[int, int] = (1960, 2025)
+    year_range: YearRange | None = None
     sort_by: str = "Match score"
     default_sort_for_mode: str = "Match score"
     top_n: int = DEFAULT_TOP_N
@@ -718,7 +719,7 @@ def _render_filters_display_section(metadata, result: SidebarResult) -> None:
 
 @st.fragment
 def _render_filters_display_fragment(metadata, result: SidebarResult) -> None:
-    """Filter panel fragment - reruns independently without triggering pipeline."""
+    """Filter panel fragment. A changed filter reruns the whole app, so the results follow it."""
     _group_label("Refine", container=st)
 
     browse_mode = bool(st.session_state.get("browse_mode", False))
@@ -752,12 +753,6 @@ def _render_filters_display_fragment(metadata, result: SidebarResult) -> None:
     # Sanitize selection defensively (e.g., old session state or query params)
     genre_filter = [g for g in list(genre_filter) if str(g).strip().lower() not in banned_genres_lower]
 
-    # In Browse mode, trigger full rerun when genre selection changes
-    prev_genre_filter = st.session_state.get("genre_filter", [])
-    if browse_mode and list(genre_filter) != prev_genre_filter:
-        st.session_state["genre_filter"] = genre_filter
-        st.rerun()
-
     result.genre_filter = list(genre_filter)
 
     # Type filter
@@ -767,43 +762,31 @@ def _render_filters_display_fragment(metadata, result: SidebarResult) -> None:
             all_types.add(type_val.strip())
     type_options = sorted(list(all_types)) if all_types else ["TV", "Movie", "OVA", "Special", "ONA", "Music"]
 
+    default_types = list(st.session_state.get("type_filter", []))
     type_filter = st.multiselect(
         "Filter by Type",
         options=type_options,
-        default=st.session_state.get("type_filter", []),
+        default=default_types,
         help="Applies in all modes to the displayed list (TV, Movie, OVA, etc.)",
     )
 
-    # In Browse mode, trigger full rerun when type selection changes
-    prev_type_filter = st.session_state.get("type_filter", [])
-    if browse_mode and list(type_filter) != prev_type_filter:
-        st.session_state["type_filter"] = type_filter
-        st.rerun()
-
     result.type_filter = list(type_filter)
 
-    year_range = st.slider(
+    year_limits = catalog_year_limits(metadata)
+    prev_year_range = st.session_state.get("year_range")
+    selected_years = st.slider(
         "Release Year Range",
-        min_value=1960,
-        max_value=2025,
-        value=(
-            st.session_state.get("year_min", 1960),
-            st.session_state.get("year_max", 2025),
-        ),
-        help="Applies in all modes to the displayed list",
+        min_value=year_limits[0],
+        max_value=year_limits[1],
+        value=prev_year_range or year_limits,
+        help=f"Applies in all modes to the displayed list. {year_limits[0]} includes earlier years.",
     )
+    year_range = narrowed_year_range(selected_years, year_limits)
 
-    # In Browse mode, trigger full rerun when year range changes
-    prev_year_min = st.session_state.get("year_min", 1960)
-    prev_year_max = st.session_state.get("year_max", 2025)
-    if browse_mode and (year_range[0] != prev_year_min or year_range[1] != prev_year_max):
-        st.session_state["year_min"] = year_range[0]
-        st.session_state["year_max"] = year_range[1]
-        st.rerun()
+    result.year_range = year_range
 
-    result.year_range = (year_range[0], year_range[1])
-
-    top_n = st.slider("Top N", 5, 30, int(st.session_state.get("top_n", DEFAULT_TOP_N)))
+    prev_top_n = int(st.session_state.get("top_n", DEFAULT_TOP_N))
+    top_n = st.slider("Top N", 5, 30, prev_top_n)
     st.session_state["top_n"] = top_n
     result.top_n = top_n
 
@@ -829,8 +812,7 @@ def _render_filters_display_fragment(metadata, result: SidebarResult) -> None:
     st.session_state["sort_by"] = sort_by
     st.session_state["genre_filter"] = genre_filter
     st.session_state["type_filter"] = type_filter
-    st.session_state["year_min"] = year_range[0]
-    st.session_state["year_max"] = year_range[1]
+    st.session_state["year_range"] = year_range
 
     # View mode toggle
     view_mode = st.radio(
@@ -842,8 +824,14 @@ def _render_filters_display_fragment(metadata, result: SidebarResult) -> None:
     )
     result.view_mode = _apply_view_mode(view_mode)
 
+    # Compared with what the widgets were given, not with raw session state, so a sort that this
+    # mode does not offer is replaced without an extra rerun.
+    given = (default_genres, default_types, prev_year_range, prev_top_n, current_sort)
+    if (genre_filter, list(type_filter), year_range, top_n, sort_by) != given:
+        st.rerun(scope="app")
+
     # Clear filters button
-    if genre_filter or type_filter or year_range[0] > 1960 or year_range[1] < 2025 or sort_by != default_sort_for_mode:
+    if genre_filter or type_filter or year_range or sort_by != default_sort_for_mode:
         if st.button("Reset Filters", help="Clear all filters and reset to defaults"):
             reset_filters(default_sort_for_mode)
             st.rerun()

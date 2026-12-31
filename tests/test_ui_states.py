@@ -22,8 +22,6 @@ from app.display import (
 from app.sidebar import SidebarResult
 from app.state import filter_defaults, reset_filters
 
-DEFAULT_YEARS = (1960, 2025)
-
 
 @pytest.fixture
 def session(monkeypatch):
@@ -46,8 +44,8 @@ def test_filter_labels_name_each_active_filter():
 
 
 def test_filter_labels_skip_defaults_and_browse_genres():
-    assert active_filter_labels([], [], DEFAULT_YEARS) == []
-    assert active_filter_labels(["Action"], ["TV"], DEFAULT_YEARS, include_genres=False) == ["Type: TV"]
+    assert active_filter_labels([], [], None) == []
+    assert active_filter_labels(["Action"], ["TV"], None, include_genres=False) == ["Type: TV"]
 
 
 @pytest.mark.parametrize("kind", ["browse", "seed", "personalized"])
@@ -68,16 +66,16 @@ def test_empty_state_escapes_filter_values():
 
 
 def test_reset_restores_defaults(session):
-    session.update(genre_filter=["Action"], type_filter=["Movie"], year_min=2020, year_max=2021, sort_by="Popularity")
+    session.update(genre_filter=["Action"], type_filter=["Movie"], year_range=(2020, 2021), sort_by="Popularity")
     reset_filters("Match score")
     assert session == {**filter_defaults(), "sort_by": "Match score"}
 
 
 def test_browse_reset_keeps_the_genres(session):
-    session.update(genre_filter=["Action"], type_filter=["Movie"], year_min=2020, year_max=2021)
+    session.update(genre_filter=["Action"], type_filter=["Movie"], year_range=(2020, 2021))
     reset_filters("MAL Score", keep_genres=True)
     assert session["genre_filter"] == ["Action"]
-    assert session["type_filter"] == [] and (session["year_min"], session["year_max"]) == DEFAULT_YEARS
+    assert session["type_filter"] == [] and session["year_range"] is None
 
 
 def test_reset_defaults_match_first_run_defaults(session, monkeypatch):

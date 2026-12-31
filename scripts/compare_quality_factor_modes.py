@@ -156,7 +156,6 @@ def run_query_with_mode(
         top_n=top_n,
         genre_filter=[],
         type_filter=[],
-        year_range=(1960, 2025),
         seed_ranking_mode="completion",  # Standard mode
     )
 

@@ -2,7 +2,7 @@
 
 > Generated: 2026-12-30 | Scope: replace the dead Jikan source, add the missing 2017+ titles, and
 > keep the catalog current automatically
-> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 12 tasks + a deferred list
+> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 13 tasks + a deferred list
 > Owner: data scientist; steps only the owner can do are marked **Owner**
 
 ---
@@ -340,20 +340,20 @@ git status --short        # Expect: no change under data/ or models/
 **Validation Commands:**
 
 ```
-python -m pytest -q tests/test_scoring_pipeline.py tests/test_sidebar_modes.py tests/test_app_helpers.py
+python -m pytest -q tests/test_scoring_pipeline.py tests/test_sidebar_modes.py tests/test_app_helpers.py tests/test_year_filter.py
 ```
 
 **Checklist:**
 
-- [ ] The upper limit comes from the latest start year in the catalog, defined in one place; no
-      hardcoded 2025 is left in the year filter
-- [ ] Full range means no filtering; "filters active" checks and the reset use the same limits
-- [ ] With only the lower end moved, titles from 2026 on still appear
-- [ ] Titles with no start date: shown at full range, hidden once the range is narrowed, the same
+- [x] The upper limit comes from the latest start year in the catalog, defined in one place
+      (`src/app/year_filter.py`); no hardcoded 2025 is left in the year filter. It is 2026 today
+- [x] Full range means no filtering; "filters active" checks and the reset use the same limits
+- [x] With only the lower end moved, titles from 2026 on still appear
+- [x] Titles with no start date: shown at full range, hidden once the range is narrowed, the same
       in all three modes
-- [ ] Results at the default range are unchanged: `snapshot_recommendations.py --compare` against a
+- [x] Results at the default range are unchanged: `snapshot_recommendations.py --compare` against a
       snapshot taken just before this task reports every query identical
-- [ ] Tests + ruff green
+- [x] Tests + ruff green
 
 ---
 
@@ -388,6 +388,35 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 - [ ] **Owner:** if the cause is the ranking itself, decide whether to fix it first. The weights are
       frozen in this plan, so a fix needs its own task
 - [ ] Tests + ruff green
+
+---
+
+## Task 2.5: Filters That Apply at Once
+
+**Why:** Added after Task 2.3, on the owner's decision. In the ranked modes a changed filter did not
+reach the results until something else refreshed the page, and moving only the upper end of the year
+filter hid the 143 pre-1960 titles that Browse shows, with no way to bring them back. Done before 2.4.
+
+**Preflight Files:**
+
+- `app/sidebar.py` (`_render_filters_display_fragment`), `app/display.py`, `src/app/year_filter.py`
+
+**Validation Commands:**
+
+```
+python -m pytest -q tests/test_year_filter.py tests/test_ui_states.py tests/test_sidebar_modes.py
+```
+
+**Checklist:**
+
+- [x] Genre, type, year, Top N, and sort each rerun the whole app once when changed, in every mode; an
+      unchanged panel causes no rerun. Browse did this only for genre, type, and year
+- [x] 1960 on the slider means "1960 and earlier"; labels read "up to 2015". Undated titles stay hidden
+      once the range is narrowed
+- [x] Checked in the real app: year, Top N, sort, and reset reach the results in Similar to a title. One
+      change takes 4 to 5 seconds locally, the same as any full rerun
+- [x] Default results unchanged: every query identical to the snapshot taken before Task 2.3
+- [x] Tests + ruff green
 
 ---
 
@@ -570,7 +599,8 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 ```
 Phase 0  0.1 access + contract → 0.2 baseline
 Phase 1  1.1 client + normalizer → 1.2 merge rules
-Phase 2  2.1 synopsis artifacts → 2.2 refresh command → 2.3 year filter → 2.4 weak matches
+Phase 2  2.1 synopsis artifacts → 2.2 refresh command → 2.3 year filter → 2.5 filters apply at once
+         → 2.4 weak matches
 Phase 3  3.1 dry run (owner reviews) → 3.2 backfill
 Phase 4  4.1 workflow → 4.2 docs
 Phase 5  as decided
@@ -583,7 +613,7 @@ finish before 2.1 changes any served artifact. 2.4 comes before 3.1 because it c
 
 | Tier | Tasks | Ships as |
 | ---- | ----- | -------- |
-| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 2.3, 2.4, 3.1, 3.2 | A current catalog and a refresh command that works |
+| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 2.3, 2.4, 2.5, 3.1, 3.2 | A current catalog and a refresh command that works |
 | **Strong** | 4.1, 4.2 | Refreshes arrive as a monthly pull request; docs match reality |
 | **Nice to have** | Phase 5 | Wider coverage and richer fields |
 

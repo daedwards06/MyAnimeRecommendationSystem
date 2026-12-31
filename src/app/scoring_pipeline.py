@@ -151,6 +151,7 @@ from src.app.synopsis_tfidf import (
     synopsis_tfidf_bonus_for_candidate,
     synopsis_tfidf_penalty_for_candidate,
 )
+from src.app.year_filter import YearRange, in_year_range
 from src.models.user_embedding import compute_personalized_scores
 from src.utils import parse_pipe_set
 
@@ -340,8 +341,8 @@ class ScoringContext:
     type_filter: list[str] = field(default_factory=list)
     """Type filter selections."""
 
-    year_range: tuple[int, int] = (1960, 2025)
-    """(year_min, year_max) inclusive range."""
+    year_range: YearRange | None = None
+    """(first, last) start year, matched by ``in_year_range``; None means no year filter."""
 
     sort_by: str = "Match score"
     """Sort criterion."""
@@ -559,17 +560,8 @@ def run_browse_pipeline(ctx: ScoringContext) -> PipelineResult:
                 include = False
 
         # Year filter
-        if include and (ctx.year_range[0] > 1960 or ctx.year_range[1] < 2025):
-            aired_from = row.get("aired_from")
-            if aired_from and isinstance(aired_from, str):
-                try:
-                    year = int(aired_from[:4])
-                    if not (ctx.year_range[0] <= year <= ctx.year_range[1]):
-                        include = False
-                except Exception:
-                    include = False
-            else:
-                include = False
+        if include and not in_year_range(row.get("aired_from"), ctx.year_range):
+            include = False
 
         if not include:
             continue
@@ -2033,7 +2025,7 @@ def apply_post_filters(
         recs = filtered
 
     # Year range filter
-    if ctx.year_range[0] > 1960 or ctx.year_range[1] < 2025:
+    if ctx.year_range:
         filtered = []
         for rec in recs:
             aid = rec["anime_id"]
@@ -2042,13 +2034,8 @@ def apply_post_filters(
             except KeyError:
                 continue
             aired_from = row.get("aired_from") if isinstance(row, pd.Series) else None
-            if aired_from and isinstance(aired_from, str):
-                try:
-                    year = int(aired_from[:4])
-                    if ctx.year_range[0] <= year <= ctx.year_range[1]:
-                        filtered.append(rec)
-                except Exception:
-                    pass
+            if in_year_range(aired_from, ctx.year_range):
+                filtered.append(rec)
         recs = filtered
 
     # Sort (only when user has changed from default)

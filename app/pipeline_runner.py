@@ -352,8 +352,7 @@ def _run_ranked(
     has_filters = (
         sidebar.genre_filter
         or sidebar.type_filter
-        or sidebar.year_range[0] > 1960
-        or sidebar.year_range[1] < 2025
+        or sidebar.year_range
     )
     filter_multiplier = 10 if (has_profile or has_filters) else 1
     n_requested = min(

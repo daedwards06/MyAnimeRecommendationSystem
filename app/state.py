@@ -17,8 +17,11 @@ DEFAULT_SEED_TITLE = "Fullmetal Alchemist: Brotherhood"
 
 
 def filter_defaults() -> dict:
-    """The Refine filters' default values (a fresh dict, so callers can't share the lists)."""
-    return {"genre_filter": [], "type_filter": [], "year_min": 1960, "year_max": 2025}
+    """The Refine filters' default values (a fresh dict, so callers can't share the lists).
+
+    ``year_range`` is None at full range; the limits follow the catalog (``src/app/year_filter.py``).
+    """
+    return {"genre_filter": [], "type_filter": [], "year_range": None}
 
 
 def reset_filters(default_sort: str, *, keep_genres: bool = False) -> None:

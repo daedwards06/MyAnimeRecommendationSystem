@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import streamlit as st
 
-from app.state import filter_defaults, reset_filters
+from app.state import reset_filters
 from src.app.artifacts_loader import FAMILY_LABELS, missing_expected_families
 from src.app.badges import band_counts, popularity_band
 from src.app.components.cards import GRID_MARKER_HTML, render_card, render_card_grid
@@ -25,10 +25,12 @@ from src.app.components.help import render_help_panel
 from src.app.components.instructions import render_intro_line
 from src.app.components.skeletons import card_skeleton_html
 from src.app.score_semantics import has_match_score
+from src.app.year_filter import year_range_label
 
 if TYPE_CHECKING:
     from app.pipeline_runner import PipelineRunResult
     from app.sidebar import SidebarResult
+    from src.app.year_filter import YearRange
 
 
 # ── Header ───────────────────────────────────────────────────────────────────
@@ -178,8 +180,8 @@ def render_results(
         filter_parts.append(f"{n} genre{'s' if n > 1 else ''}")
     if sidebar.type_filter:
         filter_parts.append(", ".join(sidebar.type_filter))
-    if sidebar.year_range[0] > 1960 or sidebar.year_range[1] < 2025:
-        filter_parts.append(f"{sidebar.year_range[0]}–{sidebar.year_range[1]}")
+    if sidebar.year_range:
+        filter_parts.append(year_range_label(sidebar.year_range))
     filters_text = f"  ·  filtered by {', '.join(filter_parts)}" if filter_parts else ""
 
     item_type = "titles" if sidebar.browse_mode else "recommendations"
@@ -383,19 +385,18 @@ def start_panel_html(title: str, body: str) -> str:
 def active_filter_labels(
     genre_filter: list[str],
     type_filter: list[str],
-    year_range: tuple[int, int],
+    year_range: YearRange | None,
     *,
     include_genres: bool = True,
 ) -> list[str]:
     """One label per Refine filter that is narrowing the results, e.g. ``"Type: Movie"``."""
-    defaults = filter_defaults()
     labels: list[str] = []
     if include_genres and genre_filter:
         labels.append(f"Genre: {', '.join(genre_filter)}")
     if type_filter:
         labels.append(f"Type: {', '.join(type_filter)}")
-    if year_range[0] > defaults["year_min"] or year_range[1] < defaults["year_max"]:
-        labels.append(f"Years: {year_range[0]}–{year_range[1]}")
+    if year_range:
+        labels.append(f"Years: {year_range_label(year_range)}")
     return labels
 
 
