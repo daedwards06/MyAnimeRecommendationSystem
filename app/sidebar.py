@@ -620,6 +620,14 @@ SAMPLE_SEEDS = {
 SAMPLE_SEEDS_LABEL_HTML = "<p class='mars-try-label'>Try:</p>"
 
 
+SEED_PICKER_KEY = "seed_picker"
+
+
+def _save_picked_seeds(title_to_id: dict[str, int]) -> None:
+    """Runs before the page does, so everything on it sees the new seeds."""
+    st.session_state["selected_seed_ids"] = [title_to_id[label] for label in st.session_state[SEED_PICKER_KEY]]
+
+
 def _render_search_seeds_section(metadata, result: SidebarResult) -> None:
     ui_mode = str(st.session_state.get("ui_mode", "Seed-based"))
     show_seeds_controls = ui_mode in {"Seed-based", "Personalized"}
@@ -637,13 +645,18 @@ def _render_search_seeds_section(metadata, result: SidebarResult) -> None:
     result.title_to_id = title_to_id
     result.available_titles = available_titles
 
-    # From the IDs, because result cards and sample buttons store a plain name that titles can share.
+    # The seed IDs decide what the box shows, because cards and other buttons change them too. Set through
+    # its key: a changing ``default`` makes Streamlit take it for a new box and lose the next pick.
     current_seed_ids = st.session_state.get("selected_seed_ids", [])
     current_labels = [labels[i] for i in current_seed_ids if i in labels]
+    if st.session_state.get(SEED_PICKER_KEY) != current_labels:
+        st.session_state[SEED_PICKER_KEY] = current_labels
     selected_titles = st.sidebar.multiselect(
         "Pick 1–5 titles you like",
         options=available_titles,
-        default=current_labels,
+        key=SEED_PICKER_KEY,
+        on_change=_save_picked_seeds,
+        args=(title_to_id,),
         max_selections=5,
         help=(
             "Select 1–5 seed titles. Ranked results are anchored to these "

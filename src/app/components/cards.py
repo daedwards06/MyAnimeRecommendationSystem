@@ -36,6 +36,15 @@ def _get_user_genre_hist_from_session() -> dict:
 
 # Removed coerce_genres - now using canonical version from src.utils.parsing
 
+def _browse_genre(genre: str) -> None:
+    """Button callback: Streamlit refuses to change ``ui_mode`` once the mode switch is on the page."""
+    st.session_state["ui_mode"] = "Browse"
+    st.session_state["browse_mode"] = True
+    st.session_state["genre_filter"] = [genre]
+    st.session_state["selected_seed_ids"] = []
+    st.session_state["selected_seed_titles"] = []
+
+
 def _render_placeholder_box(label: str):
     st.markdown(f'<div class="mars-poster-placeholder">{label}</div>', unsafe_allow_html=True)
 
@@ -241,20 +250,15 @@ def render_card_grid(
                 cols = st.columns(len(genre_list))
                 for idx, genre in enumerate(genre_list):
                     with cols[idx]:
-                        if st.button(
+                        st.button(
                             genre,
                             key=f"grid_genre_{anime_id}_{genre}",
                             help=f"Browse {genre}",
                             type="secondary",
-                            use_container_width=True
-                        ):
-                            # Enable browse mode and set genre filter
-                            st.session_state["ui_mode"] = "Browse"
-                            st.session_state["browse_mode"] = True
-                            st.session_state["genre_filter"] = [genre]
-                            st.session_state["selected_seed_ids"] = []
-                            st.session_state["selected_seed_titles"] = []
-                            st.rerun()
+                            use_container_width=True,
+                            on_click=_browse_genre,
+                            args=(genre,),
+                        )
 
         # More Like This button - adds to seed list
         # anime_id already extracted at top of function
@@ -421,17 +425,13 @@ def render_card(
                 cols = st.columns([1] * min(len(genre_list[:5]), 5) + [max(0, 5 - len(genre_list[:5]))] if len(genre_list[:5]) < 5 else [1] * 5)
                 for idx, genre in enumerate(genre_list[:5]):
                     with cols[idx]:
-                        if st.button(
+                        st.button(
                             genre, key=f"genre_{anime_id}_{genre}",
                             help=f"Browse {genre} anime", type="secondary",
                             use_container_width=True,
-                        ):
-                            st.session_state["ui_mode"] = "Browse"
-                            st.session_state["browse_mode"] = True
-                            st.session_state["genre_filter"] = [genre]
-                            st.session_state["selected_seed_ids"] = []
-                            st.session_state["selected_seed_titles"] = []
-                            st.rerun()
+                            on_click=_browse_genre,
+                            args=(genre,),
+                        )
 
         # Synopsis in full width below columns
         if display_synopsis:

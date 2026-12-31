@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from src.app.components.cards import (
@@ -177,6 +178,34 @@ def test_genre_buttons_follow_the_genre_row_marker():
         at = _run(view)
         assert GENRE_ROW_MARKER_HTML in _markdown(at), view
         assert {b.label for b in at.button} >= {"Drama", "Sci-Fi"}, view
+
+
+def _genre_click_app(view: str) -> None:
+    import pandas as pd
+    import streamlit as st
+
+    from app.sidebar import SidebarResult, _render_mode_selector
+    from src.app.components.cards import render_card, render_card_grid
+
+    st.session_state.setdefault("selected_seed_ids", [1])
+    st.session_state.setdefault("selected_seed_titles", ["Steins;Gate"])
+    # The switch owns "ui_mode", and is on the page before any card.
+    _render_mode_selector(SidebarResult())
+    row = pd.Series({"anime_id": 1, "title_english": "Steins;Gate", "genres": "Drama|Sci-Fi", "poster_url": None})
+    render = render_card_grid if view == "grid" else render_card
+    render(row, {"anime_id": 1, "score": 0.9}, 50.0, is_in_training=True, all_raw_scores=[0.9])
+
+
+@pytest.mark.parametrize(("view", "key"), [("list", "genre_1_Sci-Fi"), ("grid", "grid_genre_1_Sci-Fi")])
+def test_genre_button_opens_browse_on_that_genre(view, key):
+    at = AppTest.from_function(_genre_click_app, kwargs={"view": view}).run(timeout=30)
+    assert at.radio(key="ui_mode").value == "Seed-based"
+    at.button(key=key).click().run(timeout=30)
+    assert not at.exception, at.exception
+    assert at.radio(key="ui_mode").value == "Browse"
+    assert at.session_state["browse_mode"] is True
+    assert at.session_state["genre_filter"] == ["Sci-Fi"]
+    assert at.session_state["selected_seed_ids"] == at.session_state["selected_seed_titles"] == []
 
 
 def test_card_flags_hide_routine_states_and_use_plain_words():

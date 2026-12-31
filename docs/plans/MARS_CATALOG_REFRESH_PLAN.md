@@ -476,13 +476,16 @@ python -m pytest -q tests/test_title_picker.py tests/test_sidebar_modes.py tests
 
 **Checklist:**
 
-- [ ] A test with Streamlit's `AppTest` picks four titles in a row and gets each one. It fails before the fix
-- [ ] The picker keeps its identity between runs, and still follows seeds set elsewhere: first visit, sample
-      buttons, "+ Seed" on both card layouts, genre buttons, and Clear Seeds
-- [ ] Adding, removing and replacing titles, up to the limit of 5, each work the first time
-- [ ] Seeds survive switching to Browse and back, or behave as they do today
-- [ ] Checked in the real app; default results unchanged
-- [ ] Tests + ruff green
+- [x] A test with Streamlit's `AppTest` picks four titles in a row and gets each one. It fails before the fix
+- [x] The picker keeps its identity between runs, and still follows seeds set elsewhere: first visit, sample
+      buttons, "+ Seed" on both card layouts, and Clear Seeds
+- [x] The genre buttons on both card layouts open Browse on that genre and clear the seeds. They showed an
+      error instead, since before this task: they set `ui_mode` after its switch was on the page, which
+      Streamlit refuses. The change now happens in the button's callback. Covered by a test
+- [x] Adding, removing and replacing titles, up to the limit of 5, each work the first time
+- [x] Seeds survive switching to Browse and back, or behave as they do today
+- [x] Checked in the real app, in a browser; default results unchanged
+- [x] Tests + ruff green
 
 ---
 
