@@ -648,7 +648,9 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
       default token does not trigger the CI workflow. They need `requirements-dev.txt`, installed without
       moving the versions pinned in `requirements-wsl-neural.txt`. One `pip install` of both files keeps every pin.
       Checked in WSL on Python 3.11 (2026-12-31) with a real refresh of a scratch copy: all six model
-      families load, and smoke check, tests and ruff 0.17.8 pass
+      families load, and smoke check, tests and ruff 0.17.8 pass.
+      Since June 2026 CI does start for such a pull request once the owner approves it, as pull request 1
+      showed. The checks stay here, so that a failed refresh opens no pull request
 - [x] Opens or updates a single pull request. Never pushes to main. Its description holds the counts, the
       gate results and a link to `reports/catalog_refresh.md`, not the full report: GitHub allows 65,536
       characters, and a report with 574 new titles had 52,234.

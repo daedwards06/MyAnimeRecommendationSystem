@@ -122,8 +122,8 @@ jobs:
           path: ${{ runner.temp }}/catalog_refresh.md
           if-no-files-found: ignore
 
-      # A pull request opened with the default token does not start the CI workflow, so its checks
-      # run here, on the refreshed files.
+      # CI on a pull request opened with the default token waits for the owner's approval, and never
+      # loads the real models. So the checks run here, and a failure opens no pull request.
       - name: Smoke check
         if: steps.refresh.outputs.needs_review == 'true'
         run: make smoke PY=python
@@ -164,7 +164,7 @@ jobs:
 
           {
             cat "$RUNNER_TEMP/summary.md"
-            echo "- Smoke check, lint and tests: passed in [this run]($RUN_URL); the CI workflow does not start for this pull request"
+            echo "- Smoke check, lint and tests: passed in [this run]($RUN_URL); CI on this pull request waits for your approval, which is optional"
             echo
             echo "[Full report: every title added or changed]($REPO_URL/blob/$(git rev-parse HEAD)/reports/catalog_refresh.md)"
             echo
