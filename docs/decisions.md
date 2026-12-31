@@ -5,6 +5,23 @@ and what would change the answer. Newest first.
 
 ---
 
+## 2026-12-31 — What the 2017+ backfill adds and removes
+
+**Status:** Decided by the owner; takes effect with the backfill. Source: Task 3.1 of
+[MARS_CATALOG_REFRESH_PLAN.md](plans/MARS_CATALOG_REFRESH_PLAN.md).
+
+- **Cutoffs confirmed:** 5,000 members, or 1,000 for titles that have not aired.
+- **Commercials and trailers are not added** (MAL types CM and PV). 47 passed the cutoff, and ranked results
+  do not filter them out. The 160 already in the catalog stay.
+- **The 114 rows with no title are removed.** MAL returns 404 for all of them, so they cannot be repaired. 74
+  hold 6,931 of the 7.8 million ratings; the ratings files and trained models are not touched. Hiding the
+  rows left all 14 baseline queries identical. IDs: `docs/catalog_refresh/removed_blank_ids.txt`.
+
+**What would change this.** Commercials or trailers that users ask for, or MAL restoring a removed ID; a
+restored title above the cutoff would be added like any other.
+
+---
+
 ## 2026-12-30 — Why titles with no ratings enter existing results
 
 **Status:** Cause found; no ranking code, weight or threshold changed. Backfill limit set by the owner

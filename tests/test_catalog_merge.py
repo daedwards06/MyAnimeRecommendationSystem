@@ -14,6 +14,7 @@ from src.data.catalog_merge import (
     SKIP_MEMBERS,
     SKIP_MEMBERS_UPCOMING,
     SKIP_MUSIC,
+    SKIP_PROMO,
     ChangeReport,
     Cutoffs,
     merge_catalog,
@@ -155,6 +156,8 @@ def test_a_row_without_a_title_is_repaired_in_full():
         (fetched(5, num_list_users=1000, status="not_yet_aired"), None),
         (fetched(5, num_list_users=999, status="not_yet_aired"), SKIP_MEMBERS_UPCOMING),
         (fetched(5, media_type="music"), SKIP_MUSIC),
+        (fetched(5, media_type="cm"), SKIP_PROMO),
+        (fetched(5, media_type="pv", status="not_yet_aired"), SKIP_PROMO),
         (fetched(5, "Hentai"), SKIP_HENTAI),
         (fetched(5, "Hentai", status="not_yet_aired"), SKIP_HENTAI),
         (fetched(5, "Erotica", "Music"), None),
@@ -173,8 +176,8 @@ def test_cutoffs_are_configurable():
 
 
 def test_existing_titles_are_never_removed():
-    current = catalog(stored(1), stored(2, type="Music"), stored(3, genres=["Hentai"]), stored(4))
-    rows = [fetched(1, num_list_users=3), fetched(2, media_type="music"), fetched(3, "Hentai")]
+    current = catalog(stored(1), stored(2, type="Music"), stored(3, genres=["Hentai"]), stored(4, type="CM"))
+    rows = [fetched(1, num_list_users=3), fetched(2, media_type="music"), fetched(3, "Hentai"), fetched(4, media_type="cm")]
     merged, report = merge_catalog(current, rows)
     assert merged["anime_id"].tolist() == [1, 2, 3, 4]
     assert merged.loc[0, "members_count"] == 3
@@ -237,3 +240,19 @@ def test_a_much_shorter_synopsis_does_not_replace_the_stored_one(length, kept):
     assert merged.loc[0, "mal_score"] == 9.0
     assert report.synopsis_kept == ([1] if kept else [])
     assert ("synopsis" in report.updated) is not kept
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "kept"),
+    [
+        ("Finished Airing", "not_yet_aired", True),
+        ("Finished Airing", "currently_airing", False),
+        ("Currently Airing", "not_yet_aired", False),
+    ],
+)
+def test_a_finished_title_never_goes_back_to_not_yet_aired(before, now, kept):
+    merged, report = merge_catalog(catalog(stored(1, status=before)), [fetched(1, status=now, mean=9.0)])
+    assert (merged.loc[0, "status"] == before) is kept
+    assert merged.loc[0, "mal_score"] == 9.0
+    assert report.status_kept == ([1] if kept else [])
+    assert ("status" in report.updated) is not kept

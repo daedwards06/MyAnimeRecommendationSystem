@@ -17,6 +17,7 @@ from app.state import ratings_signature, reset_filters
 from src.app.constants import DEFAULT_TOP_N, SEED_RANKING_MODE
 from src.app.diversity import build_user_genre_hist
 from src.app.recommender import choose_weights
+from src.app.title_picker import seed_names, title_labels, title_names
 from src.app.year_filter import YearRange, catalog_year_limits, narrowed_year_range
 
 # ── Return type ──────────────────────────────────────────────────────────────
@@ -630,31 +631,19 @@ def _render_search_seeds_section(metadata, result: SidebarResult) -> None:
         result.weight_mode = str(st.session_state.get("weight_mode", "Balanced"))
         return
 
-    # Build title→id mapping
-    def get_display_title(row):
-        title_eng = row.get("title_english")
-        if title_eng and isinstance(title_eng, str) and title_eng.strip():
-            return title_eng
-        title_disp = row.get("title_display")
-        if title_disp and isinstance(title_disp, str) and title_disp.strip():
-            return title_disp
-        return None
-
-    title_to_id: dict[str, int] = {}
-    for _, row in metadata.iterrows():
-        title = get_display_title(row)
-        if title:
-            title_to_id[title] = int(row["anime_id"])
-
-    available_titles = sorted(title_to_id.keys())
+    names, labels = title_names(metadata), title_labels(metadata)
+    title_to_id = {label: anime_id for anime_id, label in labels.items()}
+    available_titles = sorted(title_to_id)
     result.title_to_id = title_to_id
     result.available_titles = available_titles
 
-    current_seed_titles = st.session_state.get("selected_seed_titles", [])
+    # From the IDs, because result cards and sample buttons store a plain name that titles can share.
+    current_seed_ids = st.session_state.get("selected_seed_ids", [])
+    current_labels = [labels[i] for i in current_seed_ids if i in labels]
     selected_titles = st.sidebar.multiselect(
         "Pick 1–5 titles you like",
         options=available_titles,
-        default=current_seed_titles,
+        default=current_labels,
         max_selections=5,
         help=(
             "Select 1–5 seed titles. Ranked results are anchored to these "
@@ -664,14 +653,8 @@ def _render_search_seeds_section(metadata, result: SidebarResult) -> None:
 
     result.query = selected_titles[0] if selected_titles else ""
 
-    # Convert selected titles to IDs
-    selected_seed_ids: list[int] = []
-    selected_seed_titles: list[str] = []
-    for title in selected_titles:
-        aid = title_to_id.get(title)
-        if aid:
-            selected_seed_ids.append(aid)
-            selected_seed_titles.append(title)
+    selected_seed_ids = [title_to_id[label] for label in selected_titles]
+    selected_seed_titles = seed_names(selected_seed_ids, names, labels)
 
     result.selected_seed_ids = selected_seed_ids
     result.selected_seed_titles = selected_seed_titles
@@ -688,7 +671,7 @@ def _render_sample_seeds(result: SidebarResult) -> None:
     samples = [
         (label, title)
         for label, title in SAMPLE_SEEDS.items()
-        if title in result.title_to_id and title not in current_titles
+        if title in result.title_to_id and result.title_to_id[title] not in result.selected_seed_ids
     ]
     if not samples:
         return

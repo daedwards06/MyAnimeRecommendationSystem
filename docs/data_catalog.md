@@ -128,8 +128,10 @@ python scripts/refresh_catalog.py --from-year 2017
 `make refresh-dry-run` and `make refresh-all`.
 
 - **Cutoffs.** New titles need 5,000 members, or 1,000 if they have not aired (`--min-members`,
-  `--min-members-upcoming`). Music videos and Hentai titles are not added. Existing titles are never
-  removed.
+  `--min-members-upcoming`). Music videos, commercials, trailers and Hentai titles are not added. Existing titles are never
+  removed for falling below a cutoff.
+- **Rows with no title.** Each is looked up by its MAL ID and repaired if MAL still has it; the report lists
+  the rest. `--remove-blank ID ...` drops those the owner has approved, and refuses any other ID.
 - **All or nothing.** Everything is built in a staging folder. The catalog, the three synopsis
   artifacts, the manifest and the report replace the current files together, and only if every
   validation gate passes.

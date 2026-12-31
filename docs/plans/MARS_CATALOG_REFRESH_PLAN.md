@@ -2,7 +2,7 @@
 
 > Generated: 2026-12-30 | Scope: replace the dead Jikan source, add the missing 2017+ titles, and
 > keep the catalog current automatically
-> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 13 tasks + a deferred list
+> Executor: Claude via Claude Code (protocol in `CLAUDE.md`) | 5 phases, 15 tasks + a deferred list
 > Owner: data scientist; steps only the owner can do are marked **Owner**
 
 ---
@@ -52,7 +52,8 @@ Missing titles with 5,000+ members, by start year: 2017: 261, 2018: 384, 2019: 2
   counts above that is about 2,670 new titles (2,586 plus 87 more upcoming ones). A trial merge in
   Task 1.2 gave 2,860: the table counts by start year, so it misses 179 upcoming titles with no
   start date, and the listings also hold 7 titles that started in 2011–2016.
-- **Exclusions for new titles:** music videos and Rx-rated titles. Existing rows are not removed.
+- **Exclusions for new titles:** music videos, Rx-rated titles and, since Task 3.1, commercials and
+  trailers. Existing rows are not removed, except the 114 blank ones.
 - **Models stay frozen.** SVD, item-kNN, the learned reranker, the blend weights, and every
   published evaluation number are out of scope. New titles have no ratings, so they are
   recommended from content only.
@@ -423,6 +424,68 @@ python -m pytest -q tests/test_year_filter.py tests/test_ui_states.py tests/test
 
 ---
 
+## Task 2.6: Titles That Share a Name
+
+**Why:** Added after Task 3.1, on the owner's decision. The title picker kept one title per name, the last
+in the catalog. That hides 95 titles today, and the backfill would make it 115: *Drifters* would mean the
+new OVA, not the TV show. Done before 3.2.
+
+**Preflight Files:**
+
+- `app/sidebar.py` (`_render_search_seeds_section`), `app/display.py`, `app/state.py`
+- `src/app/components/cards.py` (seed buttons), `src/app/scoring_pipeline.py` (`_title_tokens`)
+
+**Validation Commands:**
+
+```
+python -m pytest -q tests/test_title_picker.py tests/test_sidebar_modes.py
+python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseline.json
+```
+
+**Checklist:**
+
+- [x] Titles that share a name are labelled by type, then year, then MAL ID; other names are unchanged. Every
+      title has its own label, in today's catalog and in the Task 3.1 trial merge
+- [x] Scoring and headings still get the plain name, because scoring compares title words. Two chosen seeds
+      with one name keep their labels
+- [x] The picker follows the seed IDs, so a seed added from a card is never matched to another title
+- [x] The sample seeds still match one title each, after the backfill too; a test covers today's catalog
+- [x] Default results unchanged: only the three entries from Task 2.1 differ from the baseline
+- [x] Tests + ruff green
+
+---
+
+## Task 2.7: Title Picker Ignores Every Second Change
+
+**Why:** Found while checking Task 2.6, and older than it: the committed sidebar does the same. Picking A,
+B, C, D in turn in "Pick 1–5 titles you like" gives A, A, C, C. The box has no `key`, so Streamlit identifies
+it by its settings, `default` included. Each pick changes `default`, the next run treats the box as a new
+one, and the change made to the old one is lost. Does not block 3.2.
+
+**Preflight Files:**
+
+- `app/sidebar.py` (`_render_search_seeds_section`, `_render_sample_seeds`, `_render_seed_indicator`)
+- `app/state.py` (session keys, `setup_first_run`), `src/app/title_picker.py`
+- `src/app/components/cards.py`, `app/display.py` (other places that set or clear the seeds)
+
+**Validation Commands:**
+
+```
+python -m pytest -q tests/test_title_picker.py tests/test_sidebar_modes.py tests/test_ui_states.py
+```
+
+**Checklist:**
+
+- [ ] A test with Streamlit's `AppTest` picks four titles in a row and gets each one. It fails before the fix
+- [ ] The picker keeps its identity between runs, and still follows seeds set elsewhere: first visit, sample
+      buttons, "+ Seed" on both card layouts, genre buttons, and Clear Seeds
+- [ ] Adding, removing and replacing titles, up to the limit of 5, each work the first time
+- [ ] Seeds survive switching to Browse and back, or behave as they do today
+- [ ] Checked in the real app; default results unchanged
+- [ ] Tests + ruff green
+
+---
+
 # Phase 3 — Backfill
 
 ## Task 3.1: Dry Run and Owner Review
@@ -443,25 +506,33 @@ python scripts/refresh_catalog.py --dry-run --from-year 2017
 
 **Checklist:**
 
-- [ ] Count is compared with the 2,860 from the Task 1.2 trial; a difference over 10% is explained
-      before going on
-- [ ] Report lists the 50 largest additions, counts by year and type, and synopsis coverage
-- [ ] `src/data/mal_client.py` gains a lookup of one title by ID, with tests. The listings cannot
+- [x] Count is compared with the 2,860 from the Task 1.2 trial; a difference over 10% is explained
+      before going on. The dry run of 2026-12-31 adds 2,861
+- [x] Report lists the 50 largest additions, counts by year and type, and synopsis coverage. It lists every
+      addition, largest first; 79% have a synopsis of 100+ characters
+- [x] `src/data/mal_client.py` gains a lookup of one title by ID, with tests. The listings cannot
       reach the blank rows. Here a 404 means MAL no longer has the title
-- [ ] The 114 blank rows (G4) are looked up. Those MAL still has are repaired; the rest are listed
-- [ ] The refresh command does that lookup, so repaired rows go through the same merge, gates and swap.
+- [x] The 114 blank rows (G4) are looked up. Those MAL still has are repaired; the rest are listed. MAL has
+      none of them: all 114 return 404, while known titles, Rx ones included, are found the same way
+- [x] The refresh command does that lookup, so repaired rows go through the same merge, gates and swap.
       Tests cover it
-- [ ] If the owner removes rows that cannot be repaired, the "row count never falls" gate accepts exactly
-      those listed IDs and no others. Once no blank row is left, `catalog_problems` stops allowing them
-- [ ] A finished title never goes back to "Not yet aired": the stored status is kept and the title is
+- [x] If the owner removes rows that cannot be repaired, the "row count never falls" gate accepts exactly
+      those listed IDs and no others. Once no blank row is left, `catalog_problems` stops allowing them.
+      Built as `--remove-blank ID ...`, which removes nothing unless given IDs and refuses any ID that is not a blank row MAL has dropped
+- [x] A finished title never goes back to "Not yet aired": the stored status is kept and the title is
       listed in the report, with a test. Seen in Task 2.2: 10639, Deva Zan, stored as finished with a 2010
       start date
-- [ ] **Owner:** confirm keeping the 7 titles that started in 2011–2016. They pass the cutoff and are
-      missing from the catalog, so the default is to keep them
-- [ ] **Owner:** confirm the cutoffs, using the Task 2.4 findings, and decide what to do with
-      blank rows that cannot be
-      repaired (74 of the 114 have ratings, so removing them is not a cosmetic change)
-- [ ] Tests + ruff green
+- [x] **Owner:** the 7 titles that started in 2011–2016. Decided 2026-12-31: keep them, except the 3 that are
+      commercials or trailers (34454, 35300, 42166)
+- [x] **Owner:** commercials and trailers. Decided 2026-12-31: new titles of type CM or PV are excluded. The
+      first dry run would have added 47, and ranked results do not filter them. Existing ones stay
+- [x] **Owner:** cutoffs. Decided 2026-12-31: 5,000 and 1,000 members confirmed
+- [x] **Owner:** blank rows. Decided 2026-12-31: remove all 114, listed in
+      `docs/catalog_refresh/removed_blank_ids.txt`. 74 of them hold 6,931 of 7.8 million ratings; hiding all
+      114 from the app left all 14 baseline queries identical; until then they can be picked as seeds, named
+      "Anime 2265" and so on
+- [x] Dry run repeated with these decisions: 2,814 added, 114 removed, 15,762 titles after, all gates pass
+- [x] Tests + ruff green
 
 ---
 
@@ -479,7 +550,7 @@ python scripts/refresh_catalog.py --dry-run --from-year 2017
 **Validation Commands:** the first runs in WSL2, the others on Windows.
 
 ```
-python scripts/refresh_catalog.py --from-year 2017
+python scripts/refresh_catalog.py --from-year 2017 --remove-blank $(cat docs/catalog_refresh/removed_blank_ids.txt)
 python scripts/smoke_artifacts.py --profile-memory
 python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseline.json
 ```
@@ -488,6 +559,8 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 - [ ] `MAL_CLIENT_ID` reaches WSL. Setting it there is optional: `WSLENV=MAL_CLIENT_ID/u` passes the
       Windows value to a single run, as in the Task 2.2 trial
+- [ ] Every full run, scratch runs included, passes `docs/catalog_refresh/removed_blank_ids.txt` to
+      `--remove-blank`, until the rows are gone. The first scratch step then covers the removal too
 - [ ] Snapshot compared in two steps, so each change in results has a known cause: first with only the
       updates to existing titles, then with the new titles added. The first step alone fills `type`
       on about 740 rows and changes about 86 synopses, and both feed the scoring. Three
@@ -497,7 +570,8 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
       (`FORCE_NEURAL_TOPK`) and so never scored. Task 2.4 found 56894 left `one_piece` that way, and
       estimated 15 of the 226 results shown today are at risk
 - [ ] New titles in a top 20 with a synopsis under 100 characters are listed with their similarity. In
-      Task 2.4 such a synopsis put 61942 at #5 for Cowboy Bebop
+      Task 2.4 such a synopsis put 61942 at #5 for Cowboy Bebop. The Task 3.1 dry run has 598 such titles
+      among the 2,861 (21%); 489 of them are not excluded by type, title or banned genre
 - [ ] Both steps run on a scratch copy before the real refresh. For the first, set `--min-members` and
       `--min-members-upcoming` to 999999999, so no title is added; for the second, use the agreed cutoffs
 - [ ] Limit from Task 2.4, checked on the scratch copy: stop for owner review if any top 20 has more than
@@ -612,7 +686,8 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 Phase 0  0.1 access + contract → 0.2 baseline
 Phase 1  1.1 client + normalizer → 1.2 merge rules
 Phase 2  2.1 synopsis artifacts → 2.2 refresh command → 2.3 year filter → 2.5 filters apply at once
-         → 2.4 weak matches
+         → 2.4 weak matches; 2.6 titles that share a name comes after 3.1
+         → 2.7 title picker ignores every second change (any time; does not block 3.2)
 Phase 3  3.1 dry run (owner reviews) → 3.2 backfill
 Phase 4  4.1 workflow → 4.2 docs
 Phase 5  as decided
@@ -625,8 +700,8 @@ finish before 2.1 changes any served artifact. 2.4 comes before 3.1 because it c
 
 | Tier | Tasks | Ships as |
 | ---- | ----- | -------- |
-| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 2.3, 2.4, 2.5, 3.1, 3.2 | A current catalog and a refresh command that works |
-| **Strong** | 4.1, 4.2 | Refreshes arrive as a monthly pull request; docs match reality |
+| **Must** | 0.1, 0.2, 1.1, 1.2, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 3.1, 3.2 | A current catalog and a refresh command that works |
+| **Strong** | 2.7, 4.1, 4.2 | Every pick in the title picker counts; refreshes arrive as a monthly pull request; docs match reality |
 | **Nice to have** | Phase 5 | Wider coverage and richer fields |
 
 ## Success Criteria

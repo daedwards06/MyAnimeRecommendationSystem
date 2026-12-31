@@ -25,6 +25,7 @@ from src.app.components.help import render_help_panel
 from src.app.components.instructions import render_intro_line
 from src.app.components.skeletons import card_skeleton_html
 from src.app.score_semantics import has_match_score
+from src.app.title_picker import title_labels
 from src.app.year_filter import year_range_label
 
 if TYPE_CHECKING:
@@ -501,15 +502,7 @@ def _render_cold_start_state(metadata: pd.DataFrame, title_to_id: dict[str, int]
     # Use the title_to_id mapping from the sidebar if available;
     # otherwise build one from metadata (backward compatibility).
     if not title_to_id:
-        title_to_id = {}
-        for _, row in metadata.iterrows():
-            title_eng = row.get("title_english")
-            if title_eng and isinstance(title_eng, str) and title_eng.strip():
-                title_to_id[title_eng] = int(row["anime_id"])
-            else:
-                title_disp = row.get("title_display")
-                if title_disp and isinstance(title_disp, str) and title_disp.strip():
-                    title_to_id[title_disp] = int(row["anime_id"])
+        title_to_id = {label: anime_id for anime_id, label in title_labels(metadata).items()}
 
     _available_samples = [t for t in sample_titles if t in title_to_id]
     if _available_samples:

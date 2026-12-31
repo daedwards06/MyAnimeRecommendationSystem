@@ -65,6 +65,26 @@ def test_ranking_sends_its_type():
     assert make_client(handler)[0].ranking("upcoming") == [{"id": 7}]
 
 
+def test_one_title_is_looked_up_by_id_with_the_listing_fields():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v2/anime/7"
+        assert request.url.params["fields"] == ",".join(mal_client.FIELDS)
+        return httpx.Response(200, json={"id": 7, "title": "Seven"})
+
+    assert make_client(handler)[0].anime(7) == {"id": 7, "title": "Seven"}
+
+
+def test_a_title_mal_no_longer_has_raises_not_found():
+    with pytest.raises(MalNotFoundError):
+        make_client(replies(httpx.Response(404, json={"error": "not_found"})))[0].anime(7)
+
+
+@pytest.mark.parametrize("payload", [{}, [], {"id": 8, "title": "Another title"}])
+def test_a_lookup_that_returns_something_else_raises(payload):
+    with pytest.raises(MalApiError, match="expected shape"):
+        make_client(replies(httpx.Response(200, json=payload)))[0].anime(7)
+
+
 def test_unknown_season_name_is_rejected():
     with pytest.raises(ValueError, match="winter, spring, summer, fall"):
         make_client(replies())[0].season(2024, "autumn")

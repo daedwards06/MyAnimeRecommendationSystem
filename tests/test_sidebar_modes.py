@@ -6,6 +6,7 @@ import pandas as pd
 
 from app.sidebar import MODE_LABELS, MODE_OPTIONS, SAMPLE_SEEDS, SidebarResult, mode_label
 from src.app.constants import METADATA_PARQUET
+from src.app.title_picker import title_labels
 
 
 def test_internal_mode_values_unchanged():
@@ -30,8 +31,9 @@ def test_sidebar_result_defaults_use_internal_mode():
 
 
 def test_sample_seed_titles_exist_in_catalog():
-    meta = pd.read_parquet(f"data/processed/{METADATA_PARQUET}", columns=["title_english", "title_display"])
-    titles = set(meta["title_english"].dropna()) | set(meta["title_display"].dropna())
+    columns = ["anime_id", "title_english", "title_display", "type", "aired_from"]
+    # A sample whose name another title shares would have a longer label, and its button would vanish.
+    titles = set(title_labels(pd.read_parquet(f"data/processed/{METADATA_PARQUET}", columns=columns)).values())
     assert list(SAMPLE_SEEDS) == ["Steins;Gate", "Your Name", "Cowboy Bebop"]
     for title in SAMPLE_SEEDS.values():
         assert title in titles

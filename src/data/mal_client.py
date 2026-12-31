@@ -1,4 +1,4 @@
-"""Read-only client for the MyAnimeList (MAL) API v2 season and ranking listings.
+"""Read-only client for the MyAnimeList (MAL) API v2: season and ranking listings, and single titles.
 
 A listing is returned whole or not at all: any failed, malformed or missing page raises, so a
 caller never mistakes a partial response for a short one. Error text never holds the client ID.
@@ -99,6 +99,14 @@ class MalClient:
     def ranking(self, ranking_type: str) -> list[dict[str, Any]]:
         """Every title in a ranking, such as "upcoming"."""
         return self._list_all("anime/ranking", ranking_type=ranking_type)
+
+    def anime(self, anime_id: int) -> dict[str, Any]:
+        """One title by its MAL ID. A 404 (``MalNotFoundError``) means MAL no longer has it."""
+        path = f"anime/{int(anime_id)}"
+        node = self._get(path, {"fields": ",".join(FIELDS)})
+        if not isinstance(node, dict) or node.get("id") != int(anime_id):
+            raise MalApiError(f"Response for {path} does not have the expected shape")
+        return node
 
     def _list_all(self, path: str, **params: Any) -> list[dict[str, Any]]:
         # nsfw=true is needed for completeness: the default also hides titles that are not Rx.

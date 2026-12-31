@@ -5,7 +5,7 @@ Usage (needs MAL_CLIENT_ID in the environment):
   python scripts/refresh_catalog.py                    # Linux only (WSL2 or CI): the full refresh
   python scripts/refresh_catalog.py --from-year 2017   # every season from 2017
 
-Steps: fetch, merge, build the three synopsis artifacts, validate, swap in. Everything is built in
+Steps: fetch (listings, then each row that has no title), merge, build the three synopsis artifacts, validate, swap in. Everything is built in
 a staging folder; the catalog, artifacts, manifest and report then replace the current files
 together. A failure at any step leaves the current files as they were.
 
@@ -46,7 +46,9 @@ from src.data.catalog_refresh import (
     catalog_problems,
     fetch_listings,
     is_unchanged,
+    look_up_blank_rows,
     needs_new_artifacts,
+    remove_blank_rows,
     render_report,
     seasons_to_fetch,
 )
@@ -159,14 +161,21 @@ def apply_refresh(
 def refresh(args: argparse.Namespace, client: MalClient, *, root: Path, today: date, build: Builder) -> int:
     seasons = seasons_to_fetch(today, count=args.seasons, from_year=args.from_year)
     print(f"Fetching the upcoming ranking and {len(seasons)} seasons from MAL", file=sys.stderr)
+    current = pd.read_parquet(root / CATALOG)
     listings = fetch_listings(client, seasons, today=today)
+    look_up_blank_rows(client, current, listings)
     rows = normalize_records(listings.nodes, retrieved_at=datetime.now(UTC))
 
-    current = pd.read_parquet(root / CATALOG)
     cutoffs = Cutoffs(args.min_members, args.min_members_upcoming)
     merged, changes = merge_catalog(current, rows, cutoffs)
+    if args.remove_blank:
+        try:
+            merged = remove_blank_rows(merged, changes, args.remove_blank, listings.not_found)
+        except ValueError as exc:
+            raise RefreshError(str(exc)) from None
     problems = catalog_problems(
-        current, merged, [row["anime_id"] for row in rows], max_replaced_share=args.max_replaced_share
+        current, merged, [row["anime_id"] for row in rows], max_replaced_share=args.max_replaced_share,
+        removed=changes.removed,
     )
     text = render_report(
         current, merged, rows, changes, listings=listings, cutoffs=cutoffs, problems=problems, today=today
@@ -208,6 +217,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--max-replaced-share", type=float, default=MAX_REPLACED_SHARE,
         help="gate: share of the listed existing titles that may have a stored value replaced (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--remove-blank", type=int, nargs="+", default=[], metavar="ID",
+        help="drop these rows, which have no title and which MAL no longer has; any other ID stops the run",
     )
     parser.add_argument(
         "--report", type=Path, help=f"where to write the report (default: {REPORT.as_posix()}; a dry run only prints it)"

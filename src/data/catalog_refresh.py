@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.data.catalog_merge import SKIP_HENTAI, SKIP_MUSIC, ChangeReport, Cutoffs, is_empty
+from src.data.catalog_merge import SKIP_HENTAI, SKIP_MUSIC, SKIP_PROMO, ChangeReport, Cutoffs, is_empty
 from src.data.mal_client import SEASONS, MalClient, MalNotFoundError
 
 Season = tuple[int, str]
@@ -34,12 +34,16 @@ NEW_ROW_FLOORS = {"synopsis": 0.7, "type": 0.7, "genres": 0.7, "poster_url": 0.9
 # In a smaller batch one or two sparse titles would decide the result.
 MIN_NEW_ROWS_FOR_FLOORS = 20
 
+# Characters. Below this a synopsis is usually one line, which can match a seed by accident (Task 2.4).
+SHORT_SYNOPSIS = 100
+
 
 @dataclass
 class Listings:
     nodes: list[dict[str, Any]] = field(default_factory=list)
     seasons: list[Season] = field(default_factory=list)
     not_listed_yet: list[Season] = field(default_factory=list)
+    not_found: list[int] = field(default_factory=list)  # blank rows that MAL no longer has
 
 
 def season_of(day: date) -> Season:
@@ -81,6 +85,35 @@ def fetch_listings(client: MalClient, seasons: Iterable[Season], *, today: date)
     return result
 
 
+def blank_ids(catalog: pd.DataFrame) -> list[int]:
+    """Rows with no title, left by an old fetcher that stored failed lookups."""
+    return catalog["anime_id"][catalog["title_primary"].map(is_empty)].astype(int).tolist()
+
+
+def look_up_blank_rows(client: MalClient, catalog: pd.DataFrame, listings: Listings) -> None:
+    """Add the titles of blank rows to ``listings``; seasons before the fetched span never hold them."""
+    listed = {int(node["id"]) for node in listings.nodes}
+    for anime_id in blank_ids(catalog):
+        if anime_id in listed:
+            continue
+        try:
+            listings.nodes.append(client.anime(anime_id))
+        except MalNotFoundError:
+            listings.not_found.append(anime_id)
+
+
+def remove_blank_rows(
+    merged: pd.DataFrame, report: ChangeReport, approved: Iterable[int], not_found: Iterable[int]
+) -> pd.DataFrame:
+    """Drop the approved rows. Only a row MAL no longer has qualifies; any other ID raises."""
+    ids = set(approved)
+    refused = sorted(ids - set(not_found))
+    if refused:
+        raise ValueError(f"Not blank rows that MAL no longer has, so not removed: {refused}")
+    report.removed = sorted(ids)
+    return merged[~merged["anime_id"].isin(ids)].reset_index(drop=True)
+
+
 def _same(a: Any, b: Any) -> bool:
     if is_empty(a) or is_empty(b):
         return is_empty(a) and is_empty(b)
@@ -110,8 +143,11 @@ def catalog_problems(
     fetched_ids: Iterable[int],
     *,
     max_replaced_share: float = MAX_REPLACED_SHARE,
+    removed: Iterable[int] = (),
 ) -> list[str]:
     """Gates on the merged catalog; an empty list means it may be used.
+
+    ``removed`` holds the blank rows approved for removal: exactly these must be gone, and no others.
 
     Compares the two frames themselves, so a fault in the merge or its report is caught as well.
     """
@@ -119,22 +155,28 @@ def catalog_problems(
     ids = merged["anime_id"]
     if not ids.is_unique:
         return [f"anime_id is not unique, e.g. {ids[ids.duplicated()].head(5).tolist()}"]
-    if len(merged) < len(current):
+    blank_before = set(blank_ids(current))
+    approved = {int(i) for i in removed}
+    if approved - blank_before:
+        problems.append(f"Approved for removal but not blank: {sorted(approved - blank_before)[:5]}")
+    if approved & set(ids):
+        problems.append(f"Approved for removal but still there: {sorted(approved & set(ids))[:5]}")
+    if len(merged) < len(current) - len(approved):
         problems.append(f"The catalog shrank from {len(current)} to {len(merged)} titles")
-    lost = sorted(set(current["anime_id"]) - set(ids))
+    lost = sorted(set(current["anime_id"]) - set(ids) - approved)
     if lost:
         return [*problems, f"{len(lost)} existing title(s) are gone, e.g. {lost[:5]}"]
     if tuple(merged.columns) != tuple(current.columns) or not merged.dtypes.equals(current.dtypes):
         return [*problems, "Column names, order or types changed"]
 
-    # Rows that were already blank wait for the repair in Task 3.1; no other row may be.
-    blank_before = set(current["anime_id"][current["title_primary"].map(is_empty)])
-    blank = sorted(set(ids[merged["title_primary"].map(is_empty)]) - blank_before)
+    # A row that was already blank may stay so, because MAL may no longer have the title.
+    blank = sorted(set(blank_ids(merged)) - blank_before)
     if blank:
         problems.append(f"{len(blank)} title(s) have no name, e.g. {blank[:5]}")
 
-    matched = set(current["anime_id"]) & {int(i) for i in fetched_ids}
-    replaced = replaced_ids(current, merged)
+    # Repairing a blank row replaces nothing, so counting it would only loosen the limit.
+    matched = (set(current["anime_id"]) - blank_before) & {int(i) for i in fetched_ids}
+    replaced = replaced_ids(current[~current["anime_id"].isin(approved)], merged)
     if len(replaced) > max_replaced_share * len(matched):
         problems.append(
             f"{len(replaced)} of the {len(matched)} existing titles in the listings had a stored value "
@@ -163,12 +205,12 @@ def artifact_problems(artifacts: Mapping[str, Any], catalog_ids: Iterable[int]) 
 
 
 def is_unchanged(report: ChangeReport) -> bool:
-    return not (report.added or report.repaired or report.updated)
+    return not (report.added or report.repaired or report.removed or report.updated)
 
 
 def needs_new_artifacts(report: ChangeReport) -> bool:
     """The synopsis artifacts depend on title IDs and synopses only."""
-    return bool(report.added or report.repaired or report.updated.get("synopsis"))
+    return bool(report.added or report.repaired or report.removed or report.updated.get("synopsis"))
 
 
 def render_report(
@@ -210,7 +252,7 @@ def render_report(
           if listings.not_listed_yet else []),
         f"- Cutoffs: {cutoffs.min_members:,} members; {cutoffs.min_members_upcoming:,} for upcoming titles",
         f"- Catalog: {len(current):,} titles before, {len(merged):,} after",
-        f"- Added {len(report.added):,}, repaired {len(report.repaired):,}, updated {len(shown):,}",
+        f"- Added {len(report.added):,}, repaired {len(report.repaired):,}, updated {len(shown):,}, removed {len(report.removed):,}",
         f"- Only score, rank, popularity or members changed: {len(drift):,}",
         f"- Synopsis artifacts: {'rebuild needed' if needs_new_artifacts(report) else 'no change needed'}",
         "",
@@ -223,7 +265,9 @@ def render_report(
         new = after.loc[report.added]
         shares = ", ".join(f"{column} {share:.0%}" for column, share in coverage(new).items())
         lines += [
-            f"## Added ({len(new):,})", "", f"With a value: {shares}.", "",
+            f"## Added ({len(new):,})", "", f"With a value: {shares}.",
+            f"Synopsis of {SHORT_SYNOPSIS}+ characters: {_has_full_synopsis(new).mean():.0%}.", "",
+            *_counts_by_year_and_type(new), "",
             "| Title | Type | Status | Starts | Members |", "| --- | --- | --- | --- | ---: |",
         ]
         for i, row in new.sort_values(["members_count", "anime_id"], ascending=[False, True]).iterrows():
@@ -237,8 +281,12 @@ def render_report(
             f"{name(i)}: {len(before.at[i, 'synopsis'])} characters stored, {len(fetched[i]['synopsis'])} at MAL"
             for i in report.synopsis_kept
         ]),
+        ("Finished here, not yet aired at MAL: stored status kept", [name(i) for i in report.status_kept]),
+        ("Blank rows that MAL no longer has", [
+            f"MAL ID {i}" + (", removed" if i in report.removed else "") for i in listings.not_found
+        ]),
     ]
-    for reason in (SKIP_MUSIC, SKIP_HENTAI):
+    for reason in (SKIP_MUSIC, SKIP_PROMO, SKIP_HENTAI):
         above = [i for i in report.skipped.get(reason, []) if cutoffs.met_by(fetched[i])]
         sections.append((f"Excluded above the cutoff: {reason}", [name(i) for i in above]))
     for heading, items in sections:
@@ -247,6 +295,26 @@ def render_report(
     if report.skipped:
         lines += ["## Skipped, by reason", "", *(f"- {r}: {len(i):,}" for r, i in sorted(report.skipped.items())), ""]
     return "\n".join(lines)
+
+
+def _has_full_synopsis(rows: pd.DataFrame) -> pd.Series:
+    return rows["synopsis"].map(lambda text: not is_empty(text) and len(text.strip()) >= SHORT_SYNOPSIS)
+
+
+def _counts_by_year_and_type(new: pd.DataFrame) -> list[str]:
+    """A Markdown table of new titles: start years down, types across."""
+    years = new["aired_from"].map(lambda value: "Unknown" if is_empty(value) else str(value)[:4])
+    types = new["type"].map(lambda value: "Unknown" if is_empty(value) else value)
+    table = pd.crosstab(years, types)
+    table = table[table.sum().sort_values(ascending=False, kind="stable").index]
+    full = _has_full_synopsis(new).groupby(years).mean()
+    lines = [
+        f"| Starts | Total | {' | '.join(table.columns)} | Synopsis {SHORT_SYNOPSIS}+ |",
+        "| --- |" + " ---: |" * (len(table.columns) + 2),
+    ]
+    for year, counts in table.iterrows():
+        lines.append(f"| {year} | {counts.sum():,} | {' | '.join(f'{n:,}' for n in counts)} | {full[year]:.0%} |")
+    return [*lines, f"| Total | {len(new):,} | {' | '.join(f'{n:,}' for n in table.sum())} | {_has_full_synopsis(new).mean():.0%} |"]
 
 
 def _change(column: str, old: Any, new: Any) -> str:

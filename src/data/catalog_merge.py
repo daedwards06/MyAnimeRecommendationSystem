@@ -23,10 +23,12 @@ LIST_COLUMNS = frozenset({
     "genres", "themes", "demographics", "studios", "producers", "title_synonyms", "streaming",
 })
 UNKNOWN = "Unknown"
+FINISHED, UPCOMING = "Finished Airing", "Not yet aired"
 # A synopsis shorter than this share of the stored one is taken for a stub.
 MIN_SYNOPSIS_SHARE = 0.5
 
 SKIP_MUSIC = "music video"
+SKIP_PROMO = "commercial or trailer"
 SKIP_HENTAI = "Hentai label"
 SKIP_MEMBERS = "below the member cutoff"
 SKIP_MEMBERS_UPCOMING = "below the member cutoff for upcoming titles"
@@ -40,7 +42,7 @@ class Cutoffs:
     min_members_upcoming: int = 1000
 
     def met_by(self, row: Mapping[str, Any]) -> bool:
-        upcoming = row["status"] == "Not yet aired"
+        upcoming = row["status"] == UPCOMING
         return (row["members_count"] or 0) >= (self.min_members_upcoming if upcoming else self.min_members)
 
 
@@ -50,9 +52,11 @@ class ChangeReport:
 
     added: list[int] = field(default_factory=list)
     repaired: list[int] = field(default_factory=list)  # rows that had no title
+    removed: list[int] = field(default_factory=list)  # blank rows dropped on the owner's decision
     updated: dict[str, list[int]] = field(default_factory=dict)  # by column, without repaired rows
     skipped: dict[str, list[int]] = field(default_factory=dict)  # by reason
     synopsis_kept: list[int] = field(default_factory=list)  # MAL's was much shorter
+    status_kept: list[int] = field(default_factory=list)  # finished here, not yet aired at MAL
 
 
 def merge_catalog(
@@ -95,6 +99,9 @@ def merge_catalog(
         if not repair and "synopsis" in changed and _is_stub(values["synopsis"][i], row["synopsis"]):
             changed.remove("synopsis")
             report.synopsis_kept.append(anime_id)
+        if "status" in changed and values["status"][i] == FINISHED and row["status"] == UPCOMING:
+            changed.remove("status")
+            report.status_kept.append(anime_id)
         for column in changed:
             values[column][i] = _cell(column, row[column])
         if changed:
@@ -129,12 +136,14 @@ def _is_stub(stored: Any, fetched: str) -> bool:
 def _skip_reason(row: Mapping[str, Any], cutoffs: Cutoffs) -> str | None:
     if row["type"] == "Music":
         return SKIP_MUSIC
+    if row["type"] in ("CM", "PV"):
+        return SKIP_PROMO
     # Rows carry no rating, and MAL often omits it for upcoming titles; the label matches Rx.
     if "Hentai" in row["genres"]:
         return SKIP_HENTAI
     if cutoffs.met_by(row):
         return None
-    return SKIP_MEMBERS_UPCOMING if row["status"] == "Not yet aired" else SKIP_MEMBERS
+    return SKIP_MEMBERS_UPCOMING if row["status"] == UPCOMING else SKIP_MEMBERS
 
 
 def is_empty(value: Any) -> bool:

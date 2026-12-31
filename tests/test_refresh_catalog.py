@@ -65,10 +65,11 @@ def catalog(*nodes: dict) -> pd.DataFrame:
 
 
 class FakeClient:
-    """Season listings by (year, season); any season not given answers 404."""
+    """Season listings by (year, season) and titles by ID; anything not given answers 404."""
 
-    def __init__(self, seasons: dict, upcoming: list | None = None):
+    def __init__(self, seasons: dict, upcoming: list | None = None, titles: list | None = None):
         self.seasons, self.upcoming = seasons, upcoming or []
+        self.titles, self.looked_up = {n["id"]: n for n in titles or []}, []
 
     def __enter__(self):
         return self
@@ -84,6 +85,12 @@ class FakeClient:
         if (year, season) not in self.seasons:
             raise MalNotFoundError(f"HTTP 404 for {season} {year}")
         return list(self.seasons[(year, season)])
+
+    def anime(self, anime_id):
+        self.looked_up.append(anime_id)
+        if anime_id not in self.titles:
+            raise MalNotFoundError(f"HTTP 404 for anime/{anime_id}")
+        return self.titles[anime_id]
 
 
 FALL = (2026, "fall")
@@ -287,6 +294,61 @@ def test_artifacts_out_of_step_with_the_catalog_are_rebuilt(project, run):
     assert builder.calls == 1
 
 
+def _blank(project, *ids):
+    """Empty every value of these rows, like the ones an old fetcher stored."""
+    frame = pd.read_parquet(project / script.CATALOG)
+    rows = frame["anime_id"].isin(ids)
+    for column in frame.columns.drop(["anime_id", "retrieved_at"]):
+        frame.loc[rows, column] = None
+    to_parquet(frame, project / script.CATALOG)
+
+
+def test_blank_rows_are_looked_up_and_repaired_through_the_refresh(project, run):
+    listed = [node(i) for i in (3, 4, 5)]
+    assert run(FakeClient({FALL: listed})) == 0
+    _blank(project, 2, 3, 4)
+    builder = FakeBuilder()
+    # 3 is in the listing; 2 is only found by ID; MAL no longer has 4.
+    client = FakeClient({FALL: [node(3)]}, titles=[node(2, num_list_users=3)])
+    assert run(client, build=builder) == 0
+    assert client.looked_up == [2, 4]
+    assert builder.calls == 1
+    catalog_after = pd.read_parquet(project / script.CATALOG).set_index("anime_id")
+    assert catalog_after.index.tolist() == [1, 2, 3, 4, 5]
+    assert catalog_after.loc[[2, 3], "title_primary"].tolist() == ["Title 2", "Title 3"]
+    assert catalog_after.at[4, "title_primary"] is None
+    report = (project / script.REPORT).read_text(encoding="utf-8")
+    assert "## Repaired (2)" in report
+    assert "## Blank rows that MAL no longer has (1)\n\n- MAL ID 4" in report
+
+
+def test_only_approved_blank_rows_are_removed(project, run, capsys):
+    assert run(FakeClient({FALL: [node(i) for i in (3, 4)]})) == 0
+    _blank(project, 2, 3, 4)
+    before = files(project)
+    client = FakeClient({FALL: []}, titles=[node(2)])
+    # 1 is a healthy title, 2 can be repaired, 9 is not in the catalog.
+    for refused in ("1", "2", "9"):
+        assert run(client, "--remove-blank", "3", refused) == 1
+        assert f"not removed: [{refused}]" in capsys.readouterr().err
+        assert files(project) == before
+    builder = FakeBuilder()
+    assert run(client, "--remove-blank", "3", build=builder) == 0
+    assert pd.read_parquet(project / script.CATALOG)["anime_id"].tolist() == [1, 2, 4]
+    assert builder.calls == 1
+    report = (project / script.REPORT).read_text(encoding="utf-8")
+    assert "- MAL ID 3, removed\n- MAL ID 4\n" in report
+
+
+def test_a_failed_lookup_stops_the_run(project, run, monkeypatch, capsys):
+    _blank(project, 2)
+    before, client = files(project), FakeClient({FALL: [node(3)]})
+    monkeypatch.setattr(client, "anime", lambda _: (_ for _ in ()).throw(MalApiError("HTTP 500")))
+    assert run(client) == 1
+    assert "HTTP 500" in capsys.readouterr().err
+    assert files(project) == before
+
+
 def test_nothing_new_writes_nothing(project, run):
     before = files(project)
     assert run(FakeClient({FALL: [node(1), node(2)]})) == 0
@@ -365,11 +427,30 @@ def test_rows_that_were_already_blank_do_not_fail_the_gate():
     assert _problems(current, current) == ""
 
 
+def test_shrink_gate_accepts_exactly_the_approved_blank_rows():
+    current = catalog(node(1), node(2), node(3)).assign(title_primary=["Title 1", None, None])
+
+    def problems(kept, removed):
+        return " ".join(cr.catalog_problems(current, current[current["anime_id"].isin(kept)], [], removed=removed))
+
+    assert problems([1, 3], [2]) == ""
+    assert "are gone" in problems([1], [2])
+    assert "still there" in problems([1, 2, 3], [2])
+    assert "not blank: [1]" in problems([2, 3], [1])
+
+
 def test_replaced_values_gate_ignores_drift_and_filled_values():
     current = catalog(node(1), node(2)).assign(type=[None, None])
     drift = current.assign(mal_score=9.9, mal_rank=1.0, mal_popularity=1.0, members_count=1.0, type=["TV", "TV"])
     assert _problems(current, drift) == ""
     assert "2 of the 2 existing titles" in _problems(current, drift.assign(status="Currently Airing"))
+
+
+def test_repaired_rows_do_not_loosen_the_replaced_values_gate():
+    full = catalog(node(1), node(2), node(3))
+    current = full.assign(title_primary=["Title 1", None, None], status=["Finished Airing", None, None])
+    merged = full.assign(status="Currently Airing")
+    assert "1 of the 1 existing titles" in _problems(current, merged, ids=(1, 2, 3))
 
 
 def test_coverage_floors_apply_to_new_titles_in_large_enough_batches():
@@ -401,6 +482,26 @@ def test_report_names_titles_and_reasons():
         assert expected in text
     assert "(7)" not in text
     assert "(8)" not in text
+
+
+def test_report_counts_new_titles_by_year_and_type_with_synopsis_coverage():
+    current = catalog(node(1), node(2))
+    long = "x" * cr.SHORT_SYNOPSIS
+    rows = [
+        row(2, status="not_yet_aired"), row(3, synopsis=long), row(4, media_type="movie"),
+        row(5, start_date=None, media_type="unknown", synopsis=long),
+    ]
+    merged, changes = merge_catalog(current, rows)
+    text = cr.render_report(
+        current, merged, rows, changes, listings=cr.Listings(), cutoffs=Cutoffs(), problems=[], today=TODAY
+    )
+    for expected in (
+        "Synopsis of 100+ characters: 67%.",
+        "| Starts | Total | Movie | TV | Unknown | Synopsis 100+ |",
+        "| 2026 | 2 | 1 | 1 | 0 | 50% |", "| Unknown | 1 | 0 | 0 | 1 | 100% |", "| Total | 3 | 1 | 1 | 1 | 67% |",
+        "stored status kept (1)\n\n- English 2 (2)",
+    ):
+        assert expected in text
 
 
 def test_artifacts_depend_on_titles_and_synopses_only():
