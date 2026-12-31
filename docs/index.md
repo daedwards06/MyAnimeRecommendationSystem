@@ -29,7 +29,7 @@ project told as a narrative: approach, results, what went wrong, and what is nex
 
 | Page | What it covers |
 |------|----------------|
-| [Data sources](DATA_SOURCES.md) | Kaggle and Jikan sources, attribution, licensing |
+| [Data sources](DATA_SOURCES.md) | Kaggle and MyAnimeList sources, terms, attribution |
 | [Data catalog](data_catalog.md) | Every dataset, its lineage, and [updating the catalog](data_catalog.md#updating-the-catalog) |
 
 ## Using and running it
@@ -38,10 +38,11 @@ project told as a narrative: approach, results, what went wrong, and what is nex
 |------|----------------|
 | [Personalization guide](user_guide_personalization.md) | Recommendations from your own ratings |
 | [Watchlist import](user_guide_watchlist.md) | Importing a MyAnimeList export |
-| [Deployment](DEPLOYMENT.md) | Streamlit Community Cloud setup and limits |
+| [Deployment](DEPLOYMENT.md) | Streamlit Community Cloud setup and limits; [monthly catalog refresh runbook](DEPLOYMENT.md#monthly-catalog-refresh) |
 | [Running plan tasks](HOW_TO_RUN_TASKS.md) | How plan tasks are executed and validated |
 | [Portfolio product plan](plans/MARS_PORTFOLIO_PRODUCT_PLAN.md) | Current roadmap |
 | [UI redesign plan](plans/MARS_UI_REDESIGN_PLAN.md) | The 2026-10 visual redesign, task by task |
+| [Catalog refresh plan](plans/MARS_CATALOG_REFRESH_PLAN.md) | The move to MyAnimeList's API, the 2017+ backfill and the monthly refresh |
 
 ## Notebooks
 

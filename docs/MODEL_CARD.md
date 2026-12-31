@@ -1,6 +1,6 @@
 # Model Card: MARS (My Anime Recommendation System)
 
-> Last updated: 2026-02-16  
+> Last updated: 2026-12-31  
 > Project: MARS — My Anime Recommendation System  
 > Type: Hybrid recommendation pipeline (collaborative + content + popularity)  
 
@@ -74,17 +74,18 @@ Reference:
 ## Training Data
 
 ### Interaction Data (Collaborative Filtering)
-- Source: Kaggle MyAnimeList ratings dataset (2019/2020 snapshot)
+- Source: Kaggle MyAnimeList ratings dataset (2017 snapshot)
 - Documented in: `DATA_SOURCES.md`
 - Content: explicit user–anime ratings
 
 ### Metadata / Enrichment (Content Features)
-- Source: Jikan API (unofficial MAL API)
+- Source: MyAnimeList's official API v2, refreshed monthly. Originally the Jikan API, discontinued 2026-10-01
 - Fields: titles, synopsis, genres, themes, demographics, studios, popularity proxies, etc.
 - Documented in: `DATA_SOURCES.md`
 
 ### Known Data Limitations
-- Snapshot staleness: ratings reflect a frozen historical slice; new titles may be missing from CF training.
+- Snapshot staleness: ratings are a frozen snapshot, and the collaborative-filtering (CF) models are never retrained by a catalog refresh.
+- **Titles added after the ratings snapshot are recommended from content only.** They have no ratings, so only synopsis similarity and metadata overlap can place them. On 2026-12-31 this was 4,637 of 15,763 titles. They appear in seed-based results and in Browse, but in *For me* mode only when it is blended with a seed: at full personalization strength the list holds rated titles only.
 - Popularity and metadata drift: API-derived fields change over time.
 - Language: synopsis similarity is effectively English-centric when using English stop-words and text processing.
 - Representation: MyAnimeList user base is not demographically representative of all viewers.
@@ -100,8 +101,8 @@ Offline evaluation uses held-out user interactions and ranking metrics at K (e.g
 ## Metrics
 
 All figures below come from one run: `scripts/run_unified_eval.py --k 10 --sample-users 1000`,
-seed 42, ranking over the full ~13K catalog as it was before the 2026-12-31 refresh. The served catalog now
-holds 15,762 titles; the 2,814 added have no ratings, so they are outside these numbers. Collaborative-filtering models are fit on the
+seed 42, ranking over the full ~13K catalog as it was before the 2026-12-31 refresh. The served catalog
+grows every month (current size: `reports/catalog_refresh.md`). Titles added since have no ratings, so they are outside these numbers. Collaborative-filtering models are fit on the
 **train split only**; the artifacts in `models/` are fit on every interaction and scoring them
 offline would measure leakage. Full protocol and narrative: `reports/phase4_evaluation.md`.
 

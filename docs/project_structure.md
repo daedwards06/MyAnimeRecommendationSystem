@@ -29,7 +29,7 @@
 ├── tests/                       # ~290 tests
 ├── reports/                     # Evaluation reports, ablation studies
 ├── models/                      # Trained model artifacts (.joblib, Git LFS)
-└── data/                        # Processed parquets + samples tracked; image & Jikan caches gitignored
+└── data/                        # Processed parquets + samples tracked; image cache gitignored
 ```
 
 ## Tech Stack

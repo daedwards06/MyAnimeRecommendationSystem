@@ -16,31 +16,57 @@ versus fetched.
   The files the pipeline actually reads are CooperUnion's (`anime_id` schema; `rating.csv` with
   `-1` sentinels for watched-but-unrated). The 2020 dataset uses `MAL_ID` and
   `rating_complete.csv`, and is not a drop-in replacement.
-- **Contents:** User–anime explicit ratings (user_id, anime_id, rating, timestamp if available).
+- **Contents:** User–anime explicit ratings (`user_id`, `anime_id`, `rating`). There are no dates.
 - **License / Terms:** Refer to Kaggle dataset page; ensure compliance with uploader licensing.
 - **Usage:** Primary collaborative filtering training matrix. Provides historical interaction scale.
-- **Limitations:** Snapshot is static and does not include post-2020 titles or recent popularity shifts.
+- **Limitations:** The snapshot is static. Titles released after it have no ratings.
 
-## 2. Metadata / Enrichment (Jikan API)
-- **API:** Jikan (Unofficial MyAnimeList API)
-- **Base URL:** https://api.jikan.moe/v4/
-- **Endpoints Used:** `/anime/{id}/full` (plus any needed for seasonal or popular listings).
-- **Data Fields:** Titles, synopsis, genres, themes, demographics, studios, producers, source, episodes, status, airing dates, MAL score, rank, popularity, members.
-- **Usage:** Content-based features (genres/themes embeddings), synopsis text embeddings, popularity signal, cold-start handling for new titles absent in ratings dataset.
-- **Caching Strategy:** Raw JSON snapshots stored under `data/raw/jikan/` (git-ignored; the
-  cache is committed in compact form as `data/raw/jikan.tar.gz`) with retrieval timestamp. Monthly refresh suggested; old snapshots retained for reproducibility.
-- **Rate Limiting & Etiquette:** Throttle requests (~2–3 req/sec, adjust if 429 responses). Implement exponential backoff and reuse cached data where available.
-- **Limitations:** Unofficial service; occasional downtime or structural changes. Popularity/score values drift over time—version with timestamps.
+## 2. Metadata (MyAnimeList API v2)
+- **API:** MyAnimeList's (MAL) official [API v2](https://myanimelist.net/apiconfig/references/api/v2),
+  the live source since 2026-12-31. It is read with a client ID and no user login.
+- **Endpoints used:** season listings, the `upcoming` ranking, and one title by ID for catalog rows
+  that have no title.
+- **Fields:** titles, synopsis, genres, themes, demographics, studios, source, type, episodes, status,
+  airing dates, score, rank, popularity, members, and the poster URL.
+- **Not supplied by MAL:** producers and streaming links. Existing titles keep the values they had; new
+  titles have none.
+- **Usage:** content features, synopsis similarity, popularity display and filters. It is the only
+  signal for titles with no ratings.
+- **Schedule:** monthly, on the 5th, as a pull request the owner reviews. See the
+  [refresh runbook](DEPLOYMENT.md#monthly-catalog-refresh).
+- **Etiquette:** one request at a time with a one-second delay, a limited number of retries, and
+  `Retry-After` honored. MAL publishes no rate limit.
+- **Client ID:** read from the `MAL_CLIENT_ID` environment variable. Never commit it.
+- **Limitations:** scores and member counts drift between refreshes. MAL's own labels also change, but
+  the genres, themes and demographics of existing titles stay as stored.
+
+### Terms
+Use is governed by the [MAL API agreement](https://myanimelist.net/static/apiagreement.html). Points
+that affect this project, in our reading and not as legal advice:
+- Commercial use needs written authorization. The demo is public and non-commercial.
+- Content must be removed within 24 hours if MAL asks. Committed files stay in git history, so full
+  removal would mean rewriting that history.
+- Altering MAL content needs written authorization. This project sorts labels into columns and derives
+  text features from synopses.
+
+The [decision log](decisions.md) (2026-12-30) has the full list and the rejected alternatives.
+
+### Original source: Jikan (discontinued)
+The catalog was first built from [Jikan](https://github.com/jikan-me/jikan), an unofficial MyAnimeList
+API whose public service was discontinued on 2026-10-01. Nothing fetches from it now. What remains:
+- Producers, streaming links and most labels of titles added before 2026-12-31.
+- The response cache, committed as `data/raw/jikan.tar.gz`.
+- The old fetch scripts, in `scripts/archive/`.
 
 ## 3. Derived Artifacts
-- **Processed Interaction Splits:** `data/processed/interactions_train.parquet`, `interactions_val.parquet`, `interactions_test.parquet` (user-aware or time-based split).
+- **Processed Interaction Splits:** `data/processed/train.parquet`, `val.parquet`, `test.parquet`.
 - **Metadata Normalization:** `data/processed/anime_metadata.parquet` (canonical schema).
-- **Embeddings:** `data/processed/synopsis_embeddings.parquet` (or separate binary matrix).
+- **Synopsis artifacts:** `models/synopsis_tfidf_*`, `synopsis_embeddings_*` and `synopsis_neural_embeddings_*` (Git LFS).
 - **Feature Matrices:** Genre/theme multi-hot, TF-IDF vectors saved under `data/processed/features/`.
 
 ## 4. Attribution & Compliance
-Add acknowledgements in `README.md` and application footer:
-> Data sourced from Kaggle (MyAnimeList snapshot) and enriched via the Jikan API. Licensing and usage governed by original dataset and MyAnimeList terms.
+The app's footer has a short credit (`DATA_CREDIT` in `app/display.py`). The README carries this one:
+> Ratings come from a Kaggle snapshot of MyAnimeList. Titles, synopses, scores and poster links come from the MyAnimeList API, and originally from Jikan. This project is not affiliated with MyAnimeList.
 
 Maintain an `ATTRIBUTION` section if further sources (e.g., seasonal lists, external reviews) are added.
 
@@ -48,9 +74,9 @@ Maintain an `ATTRIBUTION` section if further sources (e.g., seasonal lists, exte
 | Artifact | Update Frequency | Method | Notes |
 |----------|------------------|--------|-------|
 | Ratings snapshot | Static | Manual replacement | Keep original for reproducibility |
-| Jikan metadata | Monthly (optional) | Refresh script | Versioned: `anime_metadata_YYYYMM.parquet` |
-| Embeddings | After metadata refresh | Regenerate embeddings for new/changed items |
-| Feature matrices | After content changes | Recompute and prune unused features |
+| Catalog metadata | Monthly | `.github/workflows/catalog-refresh.yml` | Pull request; git history holds earlier versions |
+| Synopsis artifacts | With the catalog | Same run | Rebuilt only when a title is added or removed, or a synopsis changes |
+| Collaborative-filtering models, feature matrices | Not refreshed | By hand | They follow the ratings snapshot |
 
 ## 6. Reproducibility Notes
 - Store script versions (commit hash) used to create each artifact.
@@ -59,8 +85,7 @@ Maintain an `ATTRIBUTION` section if further sources (e.g., seasonal lists, exte
 
 ## 7. Potential Future Sources (Optional)
 - User reviews (if permissible) for sentiment or topic modeling.
-- Seasonal anime lists for highlighting new releases.
 - External popularity indices for cross-checking (e.g., AniList, ANN).
 
 ---
-**Last Updated:** 2026-09-16
+**Last Updated:** 2026-12-31

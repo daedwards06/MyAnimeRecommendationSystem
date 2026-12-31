@@ -1,6 +1,6 @@
 # Data Catalog
 
-> Last updated: 2026-02-08
+> Last updated: 2026-12-31
 
 ## Overview
 This catalog documents all data assets used in the anime recommendation system, their schemas, provenance, and transformation lineage.
@@ -8,16 +8,16 @@ This catalog documents all data assets used in the anime recommendation system, 
 ## Raw Sources
 | Asset | Path | Source | Description | Format | Update Frequency |
 |-------|------|--------|-------------|--------|------------------|
-| Ratings snapshot | data/raw/ratings.csv | Kaggle (Anime Recommendation Database 2020) | Explicit user ratings | CSV | Static |
-| Users snapshot | data/raw/users.csv | Kaggle dataset | User info (if provided) | CSV | Static |
-| Anime metadata snapshot | data/raw/anime.csv | Kaggle dataset | Basic item metadata | CSV | Static |
-| Jikan raw JSON | data/raw/jikan/*.json | Jikan API | Enriched metadata per anime_id | JSON | Monthly (optional) |
+| Ratings snapshot | data/raw/rating.csv | Kaggle (`CooperUnion/anime-recommendations-database`) | Explicit user ratings | CSV | Static |
+| Anime metadata snapshot | data/raw/anime.csv | Same Kaggle dataset | Basic item metadata | CSV | Static |
+| MyAnimeList listings | not stored | MyAnimeList (MAL) API v2 | Season and upcoming listings | JSON | Monthly |
+| Jikan raw JSON | data/raw/jikan.tar.gz | Jikan, discontinued 2026-10-01 | Original metadata per anime_id | JSON | Never (historical) |
 
 ## Processed Artifacts
 | Artifact | Path | Derived From | Purpose | Format |
 |----------|------|-------------|---------|--------|
 | Clean interactions (train/val/test) | data/processed/interactions_*.parquet | ratings.csv | Modeling splits | Parquet |
-| Normalized metadata | data/processed/anime_metadata.parquet | Kaggle + Jikan | Unified item features | Parquet |
+| Normalized metadata | data/processed/anime_metadata.parquet | MAL API v2; originally Kaggle + Jikan | Unified item features | Parquet |
 | Synopsis embeddings | data/processed/synopsis_embeddings.parquet | anime_metadata.parquet | Content similarity | Parquet/NPY |
 | Genre/theme multi-hot | data/processed/features/genres_multi_hot.parquet | anime_metadata.parquet | Content features | Parquet |
 | TF-IDF matrix (tags/genres) | data/processed/features/tfidf_genres.pkl | anime_metadata.parquet | Vector space sims | Pickle |
@@ -33,64 +33,31 @@ This catalog documents all data assets used in the anime recommendation system, 
 | timestamp | datetime (optional) | Interaction time for temporal splits |
 
 ### Anime Metadata (Unified)
-| Field | Type | Source(s) | Notes |
-|-------|------|----------|-------|
-| anime_id | int | Kaggle/Jikan | Primary key |
-| title_primary | string | Jikan/Kaggle | Display title |
-| synopsis | string | Jikan/Kaggle | Text description |
-| genres | list[str] | Jikan/Kaggle | Categorical features |
-| themes | list[str] | Jikan | Additional semantic categories |
-| demographics | list[str] | Jikan | Audience category |
-| studios | list[str] | Jikan | Production studios |
-| producers | list[str] | Jikan | Production companies |
-| source_material | string | Jikan | (e.g., Manga, Original) |
-| episodes | int | Jikan/Kaggle | Episode count |
-| status | string | Jikan | Airing/Finished |
-| aired_from | datetime | Jikan | Start date |
-| aired_to | datetime | Jikan | End date |
-| mal_score | float | Jikan | Community score |
-| mal_rank | int | Jikan | Ranking position |
-| mal_popularity | int | Jikan | Popularity index |
-| members_count | int | Jikan | Member count |
-| retrieved_at | datetime | Jikan | Metadata fetch timestamp |
+A refresh reads every field from the MAL API unless the notes say otherwise. An empty value from MAL never
+replaces a stored one. Titles added before 2026-12-31 originally came from Kaggle and Jikan.
 
-#### Current Snapshot Metrics (202511_full)
-- File: `data/processed/anime_metadata.parquet` and `data/processed/anime_metadata_202511_full.parquet`
-- Rows: 12,297
-- Columns: 18
-- Dtypes:
-	- anime_id: int64
-	- title_primary: object
-	- synopsis: object
-	- genres: object (list[str] serialized)
-	- themes: object (list[str] serialized)
-	- demographics: object (list[str] serialized)
-	- studios: object (list[str] serialized)
-	- producers: object (list[str] serialized)
-	- source_material: object
-	- episodes: float64
-	- status: object
-	- aired_from: object (ISO string)
-	- aired_to: object (ISO string)
-	- mal_score: float64
-	- mal_rank: float64
-	- mal_popularity: float64
-	- members_count: float64
-	- retrieved_at: object (ISO UTC string)
+| Field | Type | Notes |
+|-------|------|-------|
+| anime_id | int | Primary key; the MAL ID |
+| title_primary, title_english, title_japanese | string | |
+| title_synonyms | list[str] | |
+| title_display | string | English title, else the primary one |
+| synopsis | string | The stored text is kept when MAL's is less than half as long |
+| genres, themes, demographics | list[str] | Sorted into columns by `LABELS` in `src/data/mal_normalize.py`; existing titles keep their stored labels |
+| studios | list[str] | |
+| producers, streaming | list | Not supplied by MAL: Jikan values for older titles, empty for new ones |
+| source_material | string | For example Manga or Original |
+| type | string | TV, Movie, OVA and so on |
+| episodes | float | Empty when unknown |
+| status | string | Finished Airing, Currently Airing or Not yet aired |
+| aired_from, aired_to | string (ISO) | A partial date becomes the first day of its month or year |
+| mal_score, mal_rank, mal_popularity, members_count | float | Drift between refreshes |
+| poster_url | string | Image on MAL's servers |
+| poster_thumb_url, image_last_fetched, image_attribution, image_md5 | string | Older titles only |
+| retrieved_at | string (ISO UTC) | When the row was fetched |
 
-- Null counts:
-	- title_primary: 114
-	- synopsis: 400
-	- source_material: 114
-	- episodes: 142
-	- status: 114
-	- aired_from: 135
-	- aired_to: 6,088
-	- mal_score: 1,301
-	- mal_rank: 1,925
-	- mal_popularity: 114
-	- members_count: 114
-	- anime_id, genres, themes, demographics, studios, producers, retrieved_at: 0
+The current size and the last changes are in [`reports/catalog_refresh.md`](../reports/catalog_refresh.md).
+`anime_metadata_202511_full.parquet` and the other dated copies are old snapshots that the app does not read.
 
 ### Feature Matrices
 | Name | Shape | Key | Description |
@@ -113,8 +80,13 @@ This catalog documents all data assets used in the anime recommendation system, 
 
 ## Updating the Catalog
 
-The catalog holds 15,762 titles as of the 2026-12-31 refresh, which added 2,814 and removed 114 blank rows
-(13,062 before). The published evaluation was measured on the earlier catalog.
+[`reports/catalog_refresh.md`](../reports/catalog_refresh.md) has the current catalog size: each refresh
+rewrites it. The backfill of 2026-12-31 took the catalog from 13,062 to 15,762 titles (2,814 added, 114 blank
+rows removed). The published evaluation was measured on the earlier catalog.
+
+A workflow runs the refresh every month and opens a pull request. The
+[runbook](DEPLOYMENT.md#monthly-catalog-refresh) covers reviewing, running by hand, new labels and rolling
+back. The command itself:
 
 ```bash
 # Print what would change; any platform, writes nothing:
@@ -158,7 +130,7 @@ python scripts/refresh_catalog.py --from-year 2017
 
 ## Update Policy Notes
 - **Ratings:** Static snapshot for reproducibility.
-- **Metadata:** Refresh monthly with `scripts/refresh_catalog.py`; git history holds the earlier versions.
+- **Metadata:** Refreshed monthly by `.github/workflows/catalog-refresh.yml`, as a pull request; git history holds the earlier versions.
 - **Features and models:** Not rebuilt by a refresh; they follow the ratings snapshot.
 
 ## Open Questions (Fill as project evolves)
@@ -166,4 +138,4 @@ python scripts/refresh_catalog.py --from-year 2017
 - Should we incorporate user watch status beyond ratings?
 - Will we add review sentiment as a feature layer?
 
-**Last Updated:** 2026-03-14
+**Last Updated:** 2026-12-31

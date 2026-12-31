@@ -5,6 +5,54 @@ and what would change the answer. Newest first.
 
 ---
 
+## 2026-12-31 — Catalog refresh closed: what changed, measured
+
+**Status:** Closed, with one check open (below). Source: Task 4.2 of
+[MARS_CATALOG_REFRESH_PLAN.md](plans/MARS_CATALOG_REFRESH_PLAN.md).
+
+The catalog had effectively stopped in 2016 and its metadata source, Jikan, was gone. It now comes from
+MyAnimeList's API, holds the 2017+ titles above the cutoffs, and is refreshed by a monthly pull request.
+
+| | Before the backfill | After the backfill |
+|:---|---:|---:|
+| Titles | 13,062 | 15,762 |
+| Titles that started in 2017 or later | 951 | 3,591 |
+| Rows with no title | 114 | 0 |
+| Titles with no type | 855 | 47 |
+| Synopsis of 100+ characters | 10,275 | 12,525 |
+| Peak memory, same machine | 550 MB | 569 MB |
+| Median query, same machine | 1,030 ms | 1,218 ms |
+
+The query time and a first memory reading of 565 MB come from the scratch run, which gave the same titles
+and results as the real one. Catalog titles missing from the neural synopsis artifact went from 25 to 0
+earlier, in Task 2.1.
+
+**Effect on results.** 192 of the 226 results for the 12 baseline seeds are kept, and no top 20 has more than
+5 new titles. Both demo profiles are identical. Of the 34 titles that left, 17 were outscored, 16 fell past
+the 300-neighbor cutoff and were never scored, and 1 is now known to be a music video.
+
+**Automation.** The first full run on GitHub took 2 min 11 s and added one title, for 15,763. Its pull
+request was merged the same day. Reverting that merge on a scratch clone restored the previous catalog,
+artifacts and report exactly.
+
+**Unchanged.** The trained models, the blend weights, the ranking code, and every published evaluation
+number, which was measured on the earlier catalog.
+
+**Accepted limits.**
+- Titles added after the ratings snapshot are recommended from content only. At full strength, *For me*
+  never shows them; [its own plan](plans/MARS_NEW_TITLE_PERSONALIZATION_PLAN.md) covers that.
+- The 16 titles past the neighbor cutoff include good matches, such as Code Geass R2 for Cowboy Bebop. The
+  owner decided against a ranking fix.
+- Some new titles are weak seeds, because their matches rest on the synopsis alone.
+
+**Still open.** The 70% limit on replaced values has not been tested on data some weeks apart. The share will
+be taken from the February 5, 2027 run (Task 4.1).
+
+**What would change this.** MAL restricting its API, a replaced-values share near the limit in normal months,
+or newer ratings data, which would mean retraining and a new evaluation.
+
+---
+
 ## 2026-12-31 — What the 2017+ backfill adds and removes
 
 **Status:** Decided by the owner; takes effect with the backfill. Source: Task 3.1 of

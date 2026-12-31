@@ -27,7 +27,7 @@ item-kNN and the blends built on it beat both on both axes; implicit ALS, evalua
 served, is about three times more accurate than anything else. NDCG@K at K = 5, 10, 20: [ablation_ndcg_at_k.png](reports/figures/ablation_ndcg_at_k.png).*
 
 Offline ranking quality over the **full catalog** as it was before the December 2026 refresh
-(about 13,000 titles; the 2,814 titles added since have no ratings to evaluate), one cohort (1,000 users, seed 42, K=10), with
+(about 13,000 titles; titles added since have no ratings to evaluate), one cohort (1,000 users, seed 42, K=10), with
 collaborative models fit on the train split only. Intervals are bootstrap over users.
 
 | Model | NDCG@10 | NDCG@10 95% CI | MAP@10 | Coverage@10 | Gini@10 | NDCG vs. popularity |
@@ -137,3 +137,10 @@ to retrain (see [`data/README.md`](data/README.md)). To use your own ratings, im
 - [Model card](docs/MODEL_CARD.md) — intended use, data, metrics, limitations
 - [Evaluation report](reports/phase4_evaluation.md) and [ablation table](reports/phase4_ablation.md)
 - [Deployment notes](docs/DEPLOYMENT.md)
+
+## Data credits
+
+Ratings come from a [Kaggle snapshot](https://www.kaggle.com/datasets/CooperUnion/anime-recommendations-database)
+of MyAnimeList. Titles, synopses, scores and poster links come from the
+[MyAnimeList API](https://myanimelist.net/apiconfig/references/api/v2), and originally from Jikan. This
+project is not affiliated with MyAnimeList. Terms and details: [data sources](docs/DATA_SOURCES.md).

@@ -11,8 +11,9 @@ same feel. Given a person's rating history, it finds titles for them. Each card 
 plain words why it was picked.
 
 The ratings came from a Kaggle MyAnimeList snapshot: 7,813,730 interactions from 73,515 users over
-11,200 titles. Metadata and synopses for the wider catalog of about 13,000 titles came from the
-Jikan API ([data sources](DATA_SOURCES.md)). Two properties of this data mattered more than I
+11,200 titles. Metadata and synopses for the wider catalog, about 13,000 titles when I ran the
+evaluation, came from the Jikan API. Jikan shut down in October 2026, so the catalog now refreshes
+monthly from MyAnimeList's own API ([data sources](DATA_SOURCES.md)). Two properties of this data mattered more than I
 expected. 19% of the ratings are a "watched, not rated" code that my cleaning step had turned
 into 0. The snapshot also has no interaction dates.
 

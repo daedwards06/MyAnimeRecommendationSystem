@@ -24,15 +24,16 @@ Ensure the following files/folders are in your repository:
 │   └── pipeline_runner.py
 ├── data/
 │   └── processed/
-│       ├── anime_metadata.parquet  (~6 MB)
+│       ├── anime_metadata.parquet  (~8 MB)
 │       ├── interactions.parquet    (~17 MB)
 │       └── [other data files]
 ├── models/                      # one artifact per family, all Git LFS
-│   ├── mf_sgd_v2025.11.21_202756.joblib               (~23 MB)
-│   ├── item_knn_sklearn_v2025.11.21_202756.joblib     (~181 MB)
-│   ├── synopsis_tfidf_v2026.03.14_001647.joblib       (~5 MB)
-│   ├── synopsis_embeddings_v2026.03.14_001718.joblib  (~12 MB)
-│   └── synopsis_neural_embeddings_v2026.12.30_212919.joblib (~18 MB)
+│   ├── item_knn_sklearn_*            (~189 MB)
+│   ├── mf_sgd_*                      (~24 MB)
+│   ├── synopsis_neural_embeddings_*  (~23 MB)
+│   ├── synopsis_embeddings_*         (~15 MB)
+│   ├── synopsis_tfidf_*              (~6 MB)
+│   └── learned_reranker_*            (~1 MB)
 ├── src/
 │   └── app/
 │       ├── artifacts_loader.py
@@ -50,18 +51,21 @@ Ensure the following files/folders are in your repository:
 
 ## File Size Summary
 
-Based on current artifacts:
-- **Models folder:** ~250 MB (5 LFS artifacts; was ~650 MB before the duplicate stems were
-  pruned in Task 0.3)
-- **Data folder:** ~88 MB
-- **Total:** ~338 MB ✓ (under 1 GB limit)
+As of 2026-12-31:
+- **Models folder:** ~258 MB (6 LFS artifacts, one per family)
+- **Tracked data folder:** ~113 MB
+- **Total:** ~390 MB with the rest of the repository ✓ (under 1 GB limit)
+
+A catalog refresh replaces the three `synopsis_*` files, and their names carry a new timestamp each time.
+`git lfs ls-files` lists the current names.
 
 ### One stem per model family
 
 `models/` holds exactly one artifact per family, and `MF_MODEL_STEM` / `KNN_MODEL_STEM` in
-`src/models/constants.py` name the MF and kNN ones (re-exported by `src/app/constants.py` as
+`src/models/constants.py` name the MF and kNN ones, and `LEARNED_RERANKER_STEM` the reranker (re-exported by `src/app/constants.py` as
 `DEFAULT_MF_MODEL_STEM` / `DEFAULT_KNN_MODEL_STEM`). Offline evaluation scripts and the app read
-those constants, so the metrics describe the model that is served.
+those constants, so the metrics describe the model that is served. The synopsis families have no
+constant: the app loads the only file there is, which is why a refresh removes the old one.
 
 Adding a second artifact for a family without updating the constant makes `_select_model_stem`
 ambiguous: MF selection then fails the app at startup, and the kNN and synopsis families are
@@ -77,7 +81,7 @@ in `models/` would make selection ambiguous and fail the app at startup.
 Verify with:
 
 ```powershell
-git lfs ls-files -s   # expect 5 entries, one per family
+git lfs ls-files -s   # expect 6 entries, one per family
 ```
 
 ### Artifact smoke check
@@ -98,16 +102,16 @@ than 10 results. Run it after replacing any artifact, before pushing. It takes a
 
 `.github/workflows/smoke.yml` runs the same check on GitHub: on demand (Actions → Artifact
 smoke → Run workflow), and on pushes to `main` that touch `models/**`, the artifact loader, or
-the stem / expected-family constants. It is not on a schedule: the artifacts rarely change, so a
-periodic run would mostly re-check the same files.
+the stem / expected-family constants. That includes the merge of a catalog refresh that rebuilt the
+synopsis artifacts. It is not on a schedule: between such pushes the files do not change.
 
 **LFS bandwidth cost:** a run that misses the cache downloads ~250 MB of LFS objects, which
 counts against the account's Git LFS bandwidth quota (Streamlit Cloud's clones use the same
 quota). The workflow caches `.git/lfs` keyed on the LFS object IDs, so the full download happens
 when an artifact changes (exactly when the check is worth running) or when the cache has been
 evicted (GitHub evicts caches unused for 7 days). A code-only push reuses the cache only if
-another run happened within the last 7 days. Expect a full download on most runs, but only a
-handful of runs a year; check the quota under GitHub → Settings → Billing if that changes.
+another run happened within the last 7 days. Expect a full download on most runs, about one a month with
+the catalog refresh; see [LFS use](#lfs-use).
 
 The workflow runs alongside the Streamlit Cloud redeploy triggered by the same push, so it
 reports a broken artifact minutes after deploy rather than blocking it. Run the script locally
@@ -240,10 +244,10 @@ Example:
 
 ## Environment Variables (Optional)
 
-If you need to override model selection, set these in Streamlit Cloud settings:
-
-- `MF_MODEL_STEM` - Override default MF model (e.g., `mf_sgd_v2025.11.21_202756`)
-- `KNN_MODEL_STEM` - Override default kNN model
+If you need to override model selection, set `APP_MF_MODEL_STEM`, `APP_KNN_MODEL_STEM` or one of the
+other `APP_*_STEM` variables listed under [One stem per model family](#one-stem-per-model-family). The
+value is a filename in `models/` without `.joblib`. Do not pin a `synopsis_*` family this way: the next
+refresh replaces that file, and the app would no longer find it.
 
 **How to set:**
 1. In Streamlit Cloud dashboard, click your app
@@ -252,7 +256,7 @@ If you need to override model selection, set these in Streamlit Cloud settings:
 4. Add environment variables as TOML:
 
 ```toml
-MF_MODEL_STEM = "mf_sgd_v2025.11.21_202756"
+APP_MF_MODEL_STEM = "<filename in models/ without .joblib>"
 ```
 
 ## Known Deployment Gotchas
@@ -276,8 +280,8 @@ MF_MODEL_STEM = "mf_sgd_v2025.11.21_202756"
 
 ### 3. Memory Limits
 - **Limit:** Streamlit Cloud free tier has 1 GB RAM
-- **Current usage:** 519 MB peak RSS with all models loaded plus one seed-based and one
-  personalized query (measured locally, see [Performance](#performance))
+- **Current usage:** 569 MB peak RSS, measured locally after the 2026-12-31 backfill (519 MB in
+  October; see [Performance](#performance))
 - **If exceeded:** Consider:
   - Using smaller models
   - Lazy loading (load models only when needed)
@@ -310,7 +314,7 @@ MF_MODEL_STEM = "mf_sgd_v2025.11.21_202756"
 
 ### 6. GitHub File Size Limits
 - **Limit:** 100 MB per file
-- **Current largest:** `item_knn_sklearn_v2025.11.21_202756.joblib` (~181 MB)
+- **Current largest:** the `item_knn_sklearn_*` artifact (~189 MB)
 - **Solution:** Use Git LFS:
   ```powershell
   git lfs install
@@ -332,25 +336,134 @@ git push origin main
 Streamlit Cloud auto-deploys on every push to `main`. 
 You can also manually trigger a reboot from the app dashboard.
 
-## Refreshing Data & Models
+## Monthly Catalog Refresh
 
-To add newly released anime to the deployed app:
+`.github/workflows/catalog-refresh.yml` keeps the catalog current. On the 5th of each month it reads the
+season listings from MyAnimeList (MAL), rebuilds the catalog and the synopsis artifacts, runs the smoke
+check, lint and tests, and opens a pull request from the `catalog-refresh` branch. It never pushes to
+`main`. **Nothing reaches the live app until the owner merges.** The trained models and the published
+evaluation are not touched.
 
-1. **Preview, then run the refresh** (`MAL_CLIENT_ID` must be set). The full run needs Linux: on
-   Windows use WSL2 with `requirements-wsl-neural.txt` installed.
-   ```bash
-   python scripts/refresh_catalog.py --dry-run  # any platform; prints the report, changes nothing
-   python scripts/refresh_catalog.py            # last 8 seasons plus upcoming titles
-   ```
-2. **Commit updated artifacts:**
+A month in which only scores, ranks, popularity or member counts moved opens no pull request. What the
+refresh adds, updates and skips is described in the
+[data catalog](data_catalog.md#updating-the-catalog).
+
+### One-time setup
+
+Both are in the GitHub repository settings, and both were done on 2026-12-31:
+
+1. **The secret.** Settings → Secrets and variables → Actions → `MAL_CLIENT_ID`. The value comes from
+   <https://myanimelist.net/apiconfig>.
+2. **The permission.** Settings → Actions → General → "Allow GitHub Actions to create and approve pull
+   requests". Without it the run fails at its last step.
+
+### Review and merge a refresh
+
+1. Open the pull request and read its description: the counts, the gate results, and the share of existing
+   titles with a stored value replaced (the limit is 70%).
+2. Follow its link to the full report. Look at the titles added, at values replaced on titles you know, and
+   at the kept or excluded titles.
+3. To see the effect on recommendations, check out the branch and compare it with the saved baseline:
    ```powershell
-   git add data/processed/ models/ reports/catalog_refresh.md
-   git commit -m "Refresh catalog: YYYY-MM"
-   git push origin main
+   git fetch origin; git switch catalog-refresh; git lfs pull
+   python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseline.json
    ```
-3. Streamlit Cloud auto-deploys on push.
+   The baseline is from before the backfill, so many differences are expected. Look for results that make no
+   sense for the seed.
+4. Merge. The app redeploys, and the smoke check and the live check run on their own. Confirm that both are
+   green under Actions.
 
-> **Note:** The `sentence-transformers` package is only needed for offline neural embedding builds (Linux, or WSL2 on Windows). The production `requirements.txt` excludes it — `build_features.py` skips embeddings gracefully when it's not installed.
+Do not add commits to the `catalog-refresh` branch: the next run starts from `main` and overwrites it. CI on
+the pull request waits for your approval. Approving is optional, because the same checks passed before the
+pull request was opened. If you do not want a refresh, close the pull request; the next run proposes the
+changes again.
+
+### Run one by hand
+
+**On GitHub:** Actions → **Catalog refresh** → **Run workflow**. It is a dry run unless you untick
+`dry_run`. A dry run changes nothing and attaches its report to the run as `catalog-refresh-report`.
+
+**Locally,** with `MAL_CLIENT_ID` set. The preview works on any platform:
+
+```powershell
+python scripts/refresh_catalog.py --dry-run
+```
+
+The full run needs Linux. On Windows, use WSL2 with `requirements-wsl-neural.txt` installed there.
+`WSLENV` passes the client ID into WSL:
+
+```powershell
+$env:WSLENV = "MAL_CLIENT_ID/u"
+wsl python scripts/refresh_catalog.py      # use the Python that has those requirements
+```
+
+Then, on Windows, run `python scripts/smoke_artifacts.py` and the tests, and commit
+`data/processed/anime_metadata.parquet`, `data/processed/artifacts_manifest.json`, `models/` and
+`reports/catalog_refresh.md` together. The catalog and the artifacts must match.
+
+### When a run fails
+
+A failed run changes nothing and opens no pull request. The run's summary gives the reason.
+
+| Summary says | What to do |
+|:---|:---|
+| `Not in the tables of src/data/mal_normalize.py` | MAL uses a new label or value; see the next section |
+| A validation gate failed | Read the named gate. If the change is real, not a fault at MAL, run by hand with a different limit |
+| MAL refused access | Check the `MAL_CLIENT_ID` secret. A 403 can also mean too many requests: try again later |
+| MAL could not be reached, or a started season is not listed yet | Run it again later |
+
+### Add a new label
+
+An unknown genre, theme, type or source stops the run on purpose, so that nothing is guessed. The message
+names the value and an example title.
+
+1. Look the label up on MAL, on the example title's page, to see whether it is a genre, a theme or a
+   demographic.
+2. In `src/data/mal_normalize.py`, add it to that group in `LABELS`. A new media type, status or source goes
+   in `TYPES`, `STATUSES` or `SOURCES`, with the spelling the app should show.
+3. For a label, raise the matching count in `tests/test_mal_normalize.py`. The test pins them so that no
+   label is added by accident.
+4. Run `python scripts/refresh_catalog.py --dry-run`, the tests and ruff. Push to `main`, then run the
+   workflow again.
+
+Existing titles keep their stored labels, so a new label appears only on titles added from then on.
+
+### Roll one back
+
+Revert the merge. This restores the catalog, the three synopsis artifacts, the manifest and the report
+together:
+
+```powershell
+git log --merges --oneline -5        # find the merge of the refresh
+git revert -m 1 <merge commit>       # leave out "-m 1" if the pull request was squashed
+python scripts/smoke_artifacts.py
+git push origin main
+```
+
+GitHub's **Revert** button on the merged pull request does the same through a new pull request. If several
+refreshes have to go, revert the newest first. Never restore only the catalog or only the models.
+
+The next refresh proposes the same changes again. If they are the problem, fix the cause first, or pause the
+schedule: Actions → **Catalog refresh** → **Disable workflow**.
+
+### LFS use
+
+GitHub Free and Pro include 10 GiB of LFS storage and 10 GiB of bandwidth a month for the whole account
+(checked 2026-12-31).
+
+- **Storage:** every version counts. The repository held 0.37 GB on 2026-12-31, and a refresh that rebuilds
+  the artifacts adds about 44 MB. A rollback adds nothing, because the old files are still stored.
+- **Bandwidth:** up to about 0.8 GB per release: this workflow, the smoke check after the merge, and the
+  redeploy. A dry run downloads no LFS files.
+
+Usage is under GitHub → Settings → Billing.
+
+### The 60-day disable
+
+GitHub disables scheduled workflows in a public repository after 60 days without a commit, and emails the
+owner first. This applies here as well as to [the keep-awake job](#keeping-the-demo-awake). Merging a refresh
+counts as a commit, so the risk is two quiet or unmerged months in a row. Re-enable it from Actions →
+**Catalog refresh** → **Enable workflow**, then start a run by hand if one was missed.
 
 ## Rollback on Errors
 
@@ -363,6 +476,7 @@ If a deployment breaks the app:
    git revert HEAD
    git push origin main
    ```
+   For a catalog refresh, see [Roll one back](#roll-one-back).
 
 ## Performance Monitoring
 
@@ -437,6 +551,8 @@ personalized query:
 | Personalized query | 515 MB |
 | **Peak** | **519 MB** |
 
+After the 2026-12-31 backfill the peak was 569 MB, measured the same way.
+
 As a cross-check, a local `streamlit run` process peaked at 501 MB (Windows peak working set)
 after serving two sessions. Both figures are under half the 1 GB limit, so none of the
 memory-reduction options (lazy-loading the neural model, memory-mapping artifacts, a Hugging
@@ -504,7 +620,7 @@ card is a cold-start reading for the table under [Performance](#performance). If
 become common, the app is sleeping between visits and the schedule should be tightened.
 
 **The 60-day disable.** GitHub disables scheduled workflows in a public repository after 60 days
-with no commits, and emails the owner first. Re-enable it from Actions → **Keep demo awake** →
+with no commits, and emails the owner first. The [catalog refresh](#the-60-day-disable) has the same limit. Re-enable it from Actions → **Keep demo awake** →
 **Enable workflow**, or push any commit. Until then the app goes back to sleeping.
 
 ## Cost & Limits (Free Tier)
@@ -518,8 +634,8 @@ Streamlit Community Cloud free tier includes:
 - ✅ Community support
 
 **Current MARS usage:**
-- Storage: ~338 MB ✓
-- RAM: 519 MB peak, measured locally ✓
+- Storage: ~390 MB ✓
+- RAM: 569 MB peak, measured locally ✓
 - Public repository ✓
 
 ## Troubleshooting
@@ -562,4 +678,4 @@ Streamlit Community Cloud free tier includes:
 ---
 
 **Deployment Status:** Ready for production  
-**Last Updated:** February 16, 2026
+**Last Updated:** December 31, 2026

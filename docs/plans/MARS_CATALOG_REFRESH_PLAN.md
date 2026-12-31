@@ -696,19 +696,21 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 
 **Checklist:**
 
-- [ ] Source, terms, attribution, and refresh schedule updated; Jikan described as the original,
+- [x] Source, terms, attribution, and refresh schedule updated; Jikan described as the original,
       discontinued source
-- [ ] `docs/DEPLOYMENT.md` names artifact families, not timestamped filenames, which every refresh would
+- [x] `docs/DEPLOYMENT.md` names artifact families, not timestamped filenames, which every refresh would
       make outdated. It also says to expect 5 LFS files, and there are 6
-- [ ] The catalog size in `docs/MODEL_CARD.md` and `docs/data_catalog.md` is dated or replaced by a pointer to
+- [x] The catalog size in `docs/MODEL_CARD.md` and `docs/data_catalog.md` is dated or replaced by a pointer to
       `reports/catalog_refresh.md`: a refresh pull request does not edit docs, and one run on the day of the
       backfill already added a title (Task 4.1)
-- [ ] `docs/DEPLOYMENT.md` covers the refresh workflow: the secret, the setting, LFS use, and the 60-day
+- [x] `docs/DEPLOYMENT.md` covers the refresh workflow: the secret, the setting, LFS use, and the 60-day
       disable of scheduled workflows, which applies to this one too
-- [ ] Runbook: review and merge a refresh, run one by hand, add a new label, roll one back
-- [ ] Model card: titles added after the ratings snapshot are recommended from content only
-- [ ] `docs/decisions.md`: closing entry with the measured before and after
-- [ ] Tests + ruff green
+- [x] Runbook: review and merge a refresh, run one by hand, add a new label, roll one back
+      In `docs/DEPLOYMENT.md` § Monthly Catalog Refresh. The rollback was tried on a scratch clone: reverting the
+      merge of pull request 1 restored `data/`, `models/` and `reports/` exactly
+- [x] Model card: titles added after the ratings snapshot are recommended from content only
+- [x] `docs/decisions.md`: closing entry with the measured before and after
+- [x] Tests + ruff green
 
 ---
 

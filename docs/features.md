@@ -9,7 +9,7 @@ This document describes engineered features used by recommendation models, cover
 | Multi-hot genres/themes | Categorical content similarity | Content-based, hybrid, cold-start | data/processed/features/genres_multi_hot.parquet |
 | TF-IDF genre/tag text | Fine-grained token weighting for similarity | Content-based similarity, hybrid re-rank | data/processed/features/tfidf_genres.pkl |
 | Synopsis embeddings | Semantic narrative similarity | Embedding similarity recommender, hybrid | data/processed/synopsis_embeddings.parquet |
-| Popularity metrics | Prior and ranking bias | Baselines, hybrid blending | Derived from interactions + Jikan |
+| Popularity metrics | Prior and ranking bias | Baselines, hybrid blending | Derived from interactions + MyAnimeList metadata |
 | Recency indicators | Time-aware adjustments | Hybrid (optional) | Derived columns in metadata parquet |
 | Studio/demographics features | Diversity and niche segmentation | Hybrid filtering/explanations | anime_metadata.parquet |
 

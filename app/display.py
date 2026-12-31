@@ -528,6 +528,13 @@ def _render_cold_start_state(metadata: pd.DataFrame, title_to_id: dict[str, int]
 # ── Footer (diversity panel, help, scoring details) ──────────────────────────
 
 
+DATA_CREDIT = (
+    "Anime data from [MyAnimeList](https://myanimelist.net); ratings from a "
+    "[Kaggle snapshot](https://www.kaggle.com/datasets/CooperUnion/anime-recommendations-database) of it. "
+    "Not affiliated with MyAnimeList."
+)
+
+
 def render_footer(
     recs: list[dict],
     metadata: pd.DataFrame,
@@ -538,7 +545,7 @@ def render_footer(
     load_report: dict | None = None,
     pipeline_ms: float | None = None,
 ) -> None:
-    """Render the diversity panel, then Help/FAQ and Scoring details side by side."""
+    """Render the diversity panel, Help/FAQ beside Scoring details, then the data credit."""
     _render_diversity_panel_fragment(recs, metadata, is_browse=browse_mode)
     help_col, details_col = st.columns(2)
     with help_col:
@@ -547,6 +554,7 @@ def render_footer(
         )
     with details_col:
         _render_scoring_details(pipeline, load_report, pipeline_ms)
+    st.caption(DATA_CREDIT)
 
 
 def _render_scoring_details(

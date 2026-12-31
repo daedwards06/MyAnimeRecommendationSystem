@@ -36,9 +36,9 @@ schema is **not** a drop-in replacement.
 |------|----------|----------|
 | `raw/rating.csv` | fetched | 7,813,737 user–anime ratings (`user_id,anime_id,rating`; `-1` = watched, unrated) |
 | `raw/anime.csv` | fetched | 12,294 Kaggle baseline titles (`anime_id,name,genre,type,episodes,rating,members`) |
-| `raw/jikan.tar.gz` | tracked | Compact Jikan API response cache; extract to `raw/jikan/` for an offline metadata refresh |
+| `raw/jikan.tar.gz` | tracked | Historical: responses from Jikan, the original metadata source, discontinued 2026-10-01. A catalog refresh does not use it |
 | `raw/jikan/` | ignored | Loose per-id JSON extracted from the tarball |
-| `raw/anime_ids.txt`, `raw/new_anime_ids_*.txt`, `raw/new_since_2019.txt` | tracked | Small id lists driving catalog discovery and Jikan fetches |
+| `raw/anime_ids.txt`, `raw/new_anime_ids_*.txt`, `raw/new_since_2019.txt` | tracked | Historical: ID lists for the old Jikan fetches |
 | `raw/animelist_*.xml` | ignored | Personal MyAnimeList exports — never commit these |
 | `interim/` | ignored | Temporary transformation outputs |
 | `processed/` | tracked | Cleaned feature tables, splits, metadata, and evaluation parquets the app reads |
@@ -51,5 +51,5 @@ shrink an existing clone.
 ## Licensing and attribution
 
 See [`../docs/DATA_SOURCES.md`](../docs/DATA_SOURCES.md) for source URLs, licensing terms,
-refresh policy, and the Jikan API etiquette this project follows. Raw Kaggle data is not
+the refresh schedule, and the terms of the MyAnimeList API that now supplies the metadata. Raw Kaggle data is not
 redistributed by this repository — fetch it from Kaggle under that dataset's own terms.
