@@ -637,22 +637,24 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 - [x] `.github/workflows/catalog-refresh.yml`: monthly schedule plus manual run with a `dry_run`
       input; one run at a time; minimum permissions. It runs on the 5th; a manual run is a dry run unless
       `dry_run` is unticked
-- [ ] **Owner:** add the `MAL_CLIENT_ID` repository secret, and allow GitHub Actions to create pull
+- [x] **Owner:** add the `MAL_CLIENT_ID` repository secret, and allow GitHub Actions to create pull
       requests (Settings → Actions → General)
-- [ ] CPU-only torch, with the embedding model and LFS objects cached. Set `OMP_NUM_THREADS` to the
+- [x] CPU-only torch, with the embedding model and LFS objects cached. Set `OMP_NUM_THREADS` to the
       runner's core count: the builder defaults to one thread, and a full encode took 9 minutes on six.
-      Written; the caches can only be checked on a runner. GitHub drops a cache unused for 7 days, so a
-      monthly run usually downloads again
+      In the first full run the LFS objects came from the cache `smoke.yml` had saved, so this workflow's own
+      LFS save step has not run yet; the embedding model was saved. GitHub drops a cache unused for 7 days,
+      so a monthly run usually downloads again
 - [x] Tests, lint, and the smoke check run inside this workflow: a pull request opened with the
       default token does not trigger the CI workflow. They need `requirements-dev.txt`, installed without
       moving the versions pinned in `requirements-wsl-neural.txt`. One `pip install` of both files keeps every pin.
       Checked in WSL on Python 3.11 (2026-12-31) with a real refresh of a scratch copy: all six model
       families load, and smoke check, tests and ruff 0.17.8 pass
-- [ ] Opens or updates a single pull request. Never pushes to main. Its description holds the counts, the
+- [x] Opens or updates a single pull request. Never pushes to main. Its description holds the counts, the
       gate results and a link to `reports/catalog_refresh.md`, not the full report: GitHub allows 65,536
       characters, and a report with 574 new titles had 52,234.
       Written, and the step was run twice against a local remote with a stand-in for `gh`: one branch, one
-      pull request, main unchanged, model files stored as LFS pointers. Not yet run on GitHub
+      pull request, main unchanged, model files stored as LFS pointers. The first full run on GitHub opened
+      pull request 1; updating an open one has only been simulated
 - [x] No pull request when nothing meaningful changed; score and member drift alone does not count.
       `refresh_catalog.py` gives the workflow a signal for this, with a test: today it rewrites the
       catalog and exits 0 for drift alone. Added `--github-output`, which writes `needs_review`. It is also
@@ -663,9 +665,10 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
       Pro include 10 GiB of each per month for the whole account; storage counts every version, and Actions
       downloads count as bandwidth. This repository stores 0.37 GB, and a release adds about 44 MB. A
       release downloads up to about 0.8 GB: this workflow, the smoke check after the merge and the redeploy
-- [ ] **Owner:** first runs on GitHub, once the workflow is on main and the settings above are made: a dry
+- [x] **Owner:** first runs on GitHub, once the workflow is on main and the settings above are made: a dry
       run, then a full one. Check that the pull request opens, that its model files are LFS pointers, and
-      that the caches are saved
+      that the caches are saved. Both passed on 2026-12-31, the full one in 2 min 11 s. It added one title
+      (66036); the 12 seed queries and both demo profiles return the same titles in the same order
 - [ ] The 70% limit on replaced values is checked on the first monthly run, and the share recorded (moved from
       Task 3.2). It was set with 178 existing titles matched; a default run now matches 1,077. It needs a
       fetch made some weeks after the backfill: on the same day's data the share is 0.
