@@ -63,6 +63,7 @@ After the task validates, reread the remaining tasks in the plan against what th
 | `docs/plans/MARS_PORTFOLIO_PRODUCT_PLAN.md` | From the 2026-09-12 product + portfolio review: unblock the demo, repo hygiene, honest evaluation table, UI simplification, data-science credibility (Phases 0–3) |
 | `docs/plans/MARS_UI_REDESIGN_PLAN.md` | 2026-10-19: 90s anime visual redesign of the Streamlit app and first-five-minutes UX, design decisions sourced from the UI UX Pro Max skill (Phases 0–4) |
 | `docs/plans/MARS_CATALOG_REFRESH_PLAN.md` | 2026-12-30: replace the discontinued Jikan source with MAL's API, backfill missing 2017+ titles, monthly refresh as a pull request (Phases 0–4) |
+| `docs/plans/MARS_NEW_TITLE_PERSONALIZATION_PLAN.md` | 2026-12-31: let titles with no ratings reach personalized recommendations; offline test with a pass mark first, then a "New for you" row (Phases 0–3) |
 
 *(Add new plan files to this table as they are created.)*
 

@@ -601,17 +601,14 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
       Browse: yes, unscored titles included. Personalized: only when blended with a seed; at 100% strength
       the list holds rated titles only. Browse sorted by Popularity showed none in its first 200 for Action,
       because titles with no ratings all count as average there, whatever their member count.
-      Owner, 2026-12-31: accepted for now; alternatives for Personalized are to be discussed (Phase 5)
-- [ ] The 70% limit on replaced values is checked again with a default dry run after the backfill, and the
-      new share recorded. It was set with 178 existing titles matched; about 1,070 will match then.
-      1,077 match on the scratch copy. The share needs a later, fresh fetch: on the same data it is 0
+      Owner, 2026-12-31: accepted for now; see `MARS_NEW_TITLE_PERSONALIZATION_PLAN.md`
 - [x] Peak memory and query time compared with the baseline and with Streamlit Cloud's limit. Same machine, before and after: peak 550 and
       565 MB of 1 GB; median query 1,030 and 1,218 ms.
       The real refresh of 2026-12-31 gave the same titles and results as the scratch run, peak 569 MB
 - [x] Published evaluation numbers unchanged; docs say they were measured on the earlier catalog
 - [x] Catalog size updated in `README.md`, `docs/MODEL_CARD.md`, and `docs/data_catalog.md`
-- [ ] **Owner:** approve the commit and push, which redeploys the app
-- [ ] After deploy: `python scripts/check_live_app.py` passes
+- [x] **Owner:** approve the commit and push, which redeploys the app
+- [x] After deploy: `python scripts/check_live_app.py` passes
 - [x] Tests + ruff green
 
 ---
@@ -654,6 +651,9 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
       catalog and exits 0 for drift alone
 - [ ] A failure is visible: the run goes red, and an unknown label is named in the summary
 - [ ] Check current GitHub LFS storage and bandwidth limits against one release a month
+- [ ] The 70% limit on replaced values is checked on the first monthly run, and the share recorded (moved from
+      Task 3.2). It was set with 178 existing titles matched; a default run now matches 1,077. It needs a
+      fetch made some weeks after the backfill: on the same day's data the share is 0
 - [ ] Tests + ruff green
 
 ---
@@ -695,9 +695,7 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
   also "Award Winning"). Updating them changes current results, so compare against a snapshot.
 - **Fill short lists.** 9 of the 12 baseline seed queries return 17–19 titles, not 20. Removing banned
   genres before the cut would fix it, but it changes current results, so keep it out of the backfill.
-- **New titles in Personalized.** At 100% strength only titles with ratings are ranked, so none of the 2,814
-  added titles can appear (Task 3.2). The owner wants alternatives considered, because reaching users'
-  recommendations is part of why the titles were added. No approach is chosen yet.
+- **New titles in Personalized.** Moved to its own plan: `MARS_NEW_TITLE_PERSONALIZATION_PLAN.md`.
 - **Newer ratings data.** The only way new titles gain collaborative-filtering signal. It would mean
   retraining and republishing the evaluation, so it needs its own plan.
 
