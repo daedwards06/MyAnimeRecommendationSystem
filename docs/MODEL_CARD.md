@@ -100,7 +100,8 @@ Offline evaluation uses held-out user interactions and ranking metrics at K (e.g
 ## Metrics
 
 All figures below come from one run: `scripts/run_unified_eval.py --k 10 --sample-users 1000`,
-seed 42, ranking over the full ~13K catalog. Collaborative-filtering models are fit on the
+seed 42, ranking over the full ~13K catalog as it was before the 2026-12-31 refresh. The served catalog now
+holds 15,762 titles; the 2,814 added have no ratings, so they are outside these numbers. Collaborative-filtering models are fit on the
 **train split only**; the artifacts in `models/` are fit on every interaction and scoring them
 offline would measure leakage. Full protocol and narrative: `reports/phase4_evaluation.md`.
 

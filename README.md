@@ -1,6 +1,6 @@
 # MARS — My Anime Recommendation System
 
-MARS recommends anime from a 13,000-title catalog by blending collaborative filtering
+MARS recommends anime from a 15,700-title catalog by blending collaborative filtering
 (item-kNN + matrix factorization) with synopsis embeddings and metadata, and every card says in
 plain words why it was picked. Pick a title you like, or load a demo taste profile, and it ranks
 the whole catalog in a few seconds. [Read the write-up](docs/WRITEUP.md) for how it was built,
@@ -26,7 +26,8 @@ but shows everyone the same 0.6% of the catalog; content similarity spreads wide
 item-kNN and the blends built on it beat both on both axes; implicit ALS, evaluated offline and not yet
 served, is about three times more accurate than anything else. NDCG@K at K = 5, 10, 20: [ablation_ndcg_at_k.png](reports/figures/ablation_ndcg_at_k.png).*
 
-Offline ranking quality over the **full catalog**, one cohort (1,000 users, seed 42, K=10), with
+Offline ranking quality over the **full catalog** as it was before the December 2026 refresh
+(about 13,000 titles; the 2,814 titles added since have no ratings to evaluate), one cohort (1,000 users, seed 42, K=10), with
 collaborative models fit on the train split only. Intervals are bootstrap over users.
 
 | Model | NDCG@10 | NDCG@10 95% CI | MAP@10 | Coverage@10 | Gini@10 | NDCG vs. popularity |

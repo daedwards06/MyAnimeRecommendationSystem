@@ -57,7 +57,7 @@ Missing titles with 5,000+ members, by start year: 2017: 261, 2018: 384, 2019: 2
 - **Models stay frozen.** SVD, item-kNN, the learned reranker, the blend weights, and every
   published evaluation number are out of scope. New titles have no ratings, so they are
   recommended from content only.
-- **Monthly, not weekly.** Each release adds roughly 35 MB of LFS objects plus a 7 MB parquet to
+- **Monthly, not weekly.** Each release adds roughly 44 MB of LFS objects plus an 8 MB parquet to
   git history. Seasons change quarterly, so monthly is current enough. It can also run on demand.
 - **Nothing reaches the live app unreviewed.** Automation opens a pull request; the owner merges.
 
@@ -560,42 +560,59 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 **Checklist:**
 
-- [ ] `MAL_CLIENT_ID` reaches WSL. Setting it there is optional: `WSLENV=MAL_CLIENT_ID/u` passes the
+- [x] `MAL_CLIENT_ID` reaches WSL. Setting it there is optional: `WSLENV=MAL_CLIENT_ID/u` passes the
       Windows value to a single run, as in the Task 2.2 trial
-- [ ] Every full run, scratch runs included, passes `docs/catalog_refresh/removed_blank_ids.txt` to
+- [x] Every full run, scratch runs included, passes `docs/catalog_refresh/removed_blank_ids.txt` to
       `--remove-blank`, until the rows are gone. The first scratch step then covers the removal too
-- [ ] Snapshot compared in two steps, so each change in results has a known cause: first with only the
+- [x] Snapshot compared in two steps, so each change in results has a known cause: first with only the
       updates to existing titles, then with the new titles added. The first step alone fills `type`
       on about 740 rows and changes about 86 synopses, and both feed the scoring. Three
       entries already differ from the baseline because of Task 2.1: 61942 and 54863 entered
-      `cowboy_bebop`, and 56009 entered `one_piece`
-- [ ] Each title that leaves a top 20 is sorted by cause: outscored, or past the 300-neighbor cutoff
+      `cowboy_bebop`, and 56009 entered `one_piece`.
+      Scratch run, 2026-12-31: the first step changed which titles show in 9 of the 12 seed queries, mostly through filled
+      types. 61942 left `cowboy_bebop` because MAL now has a full synopsis for it. After the second step,
+      192 of the 226 seed results are kept; both demo profiles are identical
+- [x] Each title that leaves a top 20 is sorted by cause: outscored, or past the 300-neighbor cutoff
       (`FORCE_NEURAL_TOPK`) and so never scored. Task 2.4 found 56894 left `one_piece` that way, and
-      estimated 15 of the 226 results shown today are at risk
-- [ ] New titles in a top 20 with a synopsis under 100 characters are listed with their similarity. In
+      estimated 15 of the 226 results shown today are at risk.
+      Of the 34 that left, 16 were never scored, 17 were outscored, and 1 is excluded now that its type is
+      known (55255, Music). The 16 include Code Geass R2 (#5 for Cowboy Bebop) and Planetes (#3 for
+      Steins;Gate)
+- [x] New titles in a top 20 with a synopsis under 100 characters are listed with their similarity. In
       Task 2.4 such a synopsis put 61942 at #5 for Cowboy Bebop. The Task 3.1 dry run has 598 such titles
-      among the 2,861 (21%); 489 of them are not excluded by type, title or banned genre
-- [ ] Both steps run on a scratch copy before the real refresh. For the first, set `--min-members` and
+      among the 2,861 (21%); 489 of them are not excluded by type, title or banned genre. The scratch run has none
+- [x] Both steps run on a scratch copy before the real refresh. For the first, set `--min-members` and
       `--min-members-upcoming` to 999999999, so no title is added; for the second, use the agreed cutoffs
-- [ ] Limit from Task 2.4, checked on the scratch copy: stop for owner review if any top 20 has more than
-      10 new titles, or if a new title with a synopsis under 100 characters reaches a top 10
-- [ ] **Owner:** from the scratch run, decide whether one-line synopses or the 300-neighbor cutoff need a
-      ranking fix. If so, it gets its own task, done before the real refresh
-- [ ] Comparison reviewed: titles entering each top 20 make sense for the seed. If results look
+- [x] Limit from Task 2.4, checked on the scratch copy: stop for owner review if any top 20 has more than
+      10 new titles, or if a new title with a synopsis under 100 characters reaches a top 10. Passed: at most 5 new titles (`haikyuu`), and no short synopsis
+- [x] **Owner:** from the scratch run, decide whether one-line synopses or the 300-neighbor cutoff need a
+      ranking fix. If so, it gets its own task, done before the real refresh.
+      Measured on the scratch copy: a cutoff of 362, the same share of the larger catalog, keeps 196 of the
+      226 results against 192 at 300, with 20 new titles in both cases; 450 keeps 189. At 362, 12 of the 16
+      return, but others leave, such as Gurren Lagann. Decided 2026-12-31: no ranking fix
+- [x] Comparison reviewed: titles entering each top 20 make sense for the seed. If results look
       wrong, stop and report rather than adjusting ranking weights
-- [ ] Lists of 17–19 titles are expected: banned genres are removed after the list is cut to size
-- [ ] One Piece, Demon Slayer, and Jujutsu Kaisen reviewed separately: they have no ratings data, so
-      they show how new titles behave as seeds
-- [ ] At least 5 new popular titles work as seeds and give sensible results
-- [ ] New titles reach results in all three modes, including titles with no score yet
+- [x] Lists of 17–19 titles are expected (16 for `jujutsu_kaisen` since the refresh): banned genres are removed after the list is cut to size
+- [x] One Piece, Demon Slayer, and Jujutsu Kaisen reviewed separately: they have no ratings data, so
+      they show how new titles behave as seeds. They gain 1, 1 and 0 new titles
+- [x] At least 5 new popular titles work as seeds and give sensible results. Good: 37450, 34572, 35849, 34933,
+      35839. Weak: 37430 (Slime) and 36456 (My Hero Academia Season 3), whose matches come from the synopsis
+- [x] New titles reach results in all three modes, including titles with no score yet. Seed mode and
+      Browse: yes, unscored titles included. Personalized: only when blended with a seed; at 100% strength
+      the list holds rated titles only. Browse sorted by Popularity showed none in its first 200 for Action,
+      because titles with no ratings all count as average there, whatever their member count.
+      Owner, 2026-12-31: accepted for now; alternatives for Personalized are to be discussed (Phase 5)
 - [ ] The 70% limit on replaced values is checked again with a default dry run after the backfill, and the
-      new share recorded. It was set with 178 existing titles matched; about 1,070 will match then
-- [ ] Peak memory and query time compared with the baseline and with Streamlit Cloud's limit
-- [ ] Published evaluation numbers unchanged; docs say they were measured on the earlier catalog
-- [ ] Catalog size updated in `README.md`, `docs/MODEL_CARD.md`, and `docs/data_catalog.md`
+      new share recorded. It was set with 178 existing titles matched; about 1,070 will match then.
+      1,077 match on the scratch copy. The share needs a later, fresh fetch: on the same data it is 0
+- [x] Peak memory and query time compared with the baseline and with Streamlit Cloud's limit. Same machine, before and after: peak 550 and
+      565 MB of 1 GB; median query 1,030 and 1,218 ms.
+      The real refresh of 2026-12-31 gave the same titles and results as the scratch run, peak 569 MB
+- [x] Published evaluation numbers unchanged; docs say they were measured on the earlier catalog
+- [x] Catalog size updated in `README.md`, `docs/MODEL_CARD.md`, and `docs/data_catalog.md`
 - [ ] **Owner:** approve the commit and push, which redeploys the app
 - [ ] After deploy: `python scripts/check_live_app.py` passes
-- [ ] Tests + ruff green
+- [x] Tests + ruff green
 
 ---
 
@@ -678,6 +695,9 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
   also "Award Winning"). Updating them changes current results, so compare against a snapshot.
 - **Fill short lists.** 9 of the 12 baseline seed queries return 17–19 titles, not 20. Removing banned
   genres before the cut would fix it, but it changes current results, so keep it out of the backfill.
+- **New titles in Personalized.** At 100% strength only titles with ratings are ranked, so none of the 2,814
+  added titles can appear (Task 3.2). The owner wants alternatives considered, because reaching users'
+  recommendations is part of why the titles were added. No approach is chosen yet.
 - **Newer ratings data.** The only way new titles gain collaborative-filtering signal. It would mean
   retraining and republishing the evaluation, so it needs its own plan.
 

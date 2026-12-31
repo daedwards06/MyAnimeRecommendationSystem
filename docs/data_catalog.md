@@ -113,6 +113,9 @@ This catalog documents all data assets used in the anime recommendation system, 
 
 ## Updating the Catalog
 
+The catalog holds 15,762 titles as of the 2026-12-31 refresh, which added 2,814 and removed 114 blank rows
+(13,062 before). The published evaluation was measured on the earlier catalog.
+
 ```bash
 # Print what would change; any platform, writes nothing:
 python scripts/refresh_catalog.py --dry-run
