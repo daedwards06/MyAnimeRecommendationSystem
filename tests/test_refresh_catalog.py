@@ -294,6 +294,62 @@ def test_artifacts_out_of_step_with_the_catalog_are_rebuilt(project, run):
     assert builder.calls == 1
 
 
+def _signal(project, run, client, *argv, build=None):
+    """Run with the workflow's options; returns (exit code, signal lines, summary)."""
+    output, summary = project.parent / "output", project.parent / "summary.md"
+    code = run(client, "--github-output", str(output), "--summary", str(summary), *argv, build=build)
+    return code, output.read_text(encoding="utf-8") if output.exists() else "", summary.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("listing", "expected"),
+    [
+        ([node(1), node(2)], "false"),
+        ([node(1, mean=9.0, rank=1, popularity=2, num_list_users=12345), node(2)], "false"),
+        ([node(1, num_episodes=24), node(2)], "true"),
+        ([node(1, mean=9.0), node(3)], "true"),
+    ],
+    ids=["nothing", "drift", "episodes", "new title"],
+)
+def test_signal_asks_for_a_review_unless_only_drift(project, run, listing, expected):
+    code, output, _ = _signal(project, run, FakeClient({FALL: listing}))
+    assert (code, output) == (0, f"needs_review={expected}\n")
+
+
+def test_signal_asks_for_a_review_when_drift_comes_with_rebuilt_artifacts(project, run):
+    joblib.dump(fake_artifact([1]), project / script.MODELS / "synopsis_tfidf_v1.joblib")
+    _, output, _ = _signal(project, run, FakeClient({FALL: [node(1, mean=9.0)]}))
+    assert output == "needs_review=true\n"
+
+
+def test_dry_run_never_asks_for_a_review_but_says_what_a_full_run_would_do(project, run):
+    _, output, summary = _signal(project, run, FakeClient({FALL: [node(3)]}), "--dry-run")
+    assert output == "needs_review=false\n"
+    assert "A full run would need a review" in summary
+
+
+def test_summary_holds_counts_and_the_replaced_share(project, run):
+    client = FakeClient({FALL: [node(1, num_episodes=24), node(2, mean=9.0), node(3)]})
+    _, _, summary = _signal(project, run, client)
+    for expected in (
+        "2 titles before, 3 after", "Added 1, repaired 0, updated 1, removed 0", "members changed: 1",
+        "replaced: 1 of 2 (50.0%); the limit is 70%", "all passed",
+    ):
+        assert expected in summary
+    assert "English 3" not in summary
+
+
+def test_summary_says_why_a_run_failed(project, run):
+    label = FakeClient({FALL: [node(3, genres=[{"name": "Brand New Label"}])]})
+    code, output, summary = _signal(project, run, label)
+    assert (code, output) == (1, "")
+    assert "Brand New Label" in summary
+    gate = FakeClient({FALL: [node(i, status="currently_airing") for i in (1, 2)]})
+    code, output, summary = _signal(project, run, gate)
+    assert (code, output) == (1, "needs_review=false\n")
+    assert "Gate FAILED: 2 of the 2" in summary
+
+
 def _blank(project, *ids):
     """Empty every value of these rows, like the ones an old fetcher stored."""
     frame = pd.read_parquet(project / script.CATALOG)

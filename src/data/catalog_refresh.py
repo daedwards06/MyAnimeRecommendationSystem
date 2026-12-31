@@ -133,6 +133,18 @@ def replaced_ids(current: pd.DataFrame, merged: pd.DataFrame) -> list[int]:
     return current["anime_id"][changed].astype(int).tolist()
 
 
+def replaced_and_matched(
+    current: pd.DataFrame, merged: pd.DataFrame, fetched_ids: Iterable[int], removed: Iterable[int] = ()
+) -> tuple[int, int]:
+    """How many existing titles had a stored value replaced, and how many the listings hold.
+
+    Repairing a blank row replaces nothing, so counting it would only loosen the limit.
+    """
+    matched = (set(current["anime_id"]) - set(blank_ids(current))) & {int(i) for i in fetched_ids}
+    kept = current[~current["anime_id"].isin({int(i) for i in removed})]
+    return len(replaced_ids(kept, merged)), len(matched)
+
+
 def coverage(rows: pd.DataFrame) -> dict[str, float]:
     return {c: float((~rows[c].map(is_empty)).mean()) for c in NEW_ROW_FLOORS} if len(rows) else {}
 
@@ -174,12 +186,10 @@ def catalog_problems(
     if blank:
         problems.append(f"{len(blank)} title(s) have no name, e.g. {blank[:5]}")
 
-    # Repairing a blank row replaces nothing, so counting it would only loosen the limit.
-    matched = (set(current["anime_id"]) - blank_before) & {int(i) for i in fetched_ids}
-    replaced = replaced_ids(current[~current["anime_id"].isin(approved)], merged)
-    if len(replaced) > max_replaced_share * len(matched):
+    replaced, matched = replaced_and_matched(current, merged, fetched_ids, approved)
+    if replaced > max_replaced_share * matched:
         problems.append(
-            f"{len(replaced)} of the {len(matched)} existing titles in the listings had a stored value "
+            f"{replaced} of the {matched} existing titles in the listings had a stored value "
             f"replaced; the limit is {max_replaced_share:.0%}"
         )
 
@@ -206,6 +216,11 @@ def artifact_problems(artifacts: Mapping[str, Any], catalog_ids: Iterable[int]) 
 
 def is_unchanged(report: ChangeReport) -> bool:
     return not (report.added or report.repaired or report.removed or report.updated)
+
+
+def is_meaningful(report: ChangeReport) -> bool:
+    """Whether a refresh is worth a review: score, rank, popularity and members move every month."""
+    return bool(report.added or report.repaired or report.removed or set(report.updated) - set(DRIFT_COLUMNS))
 
 
 def needs_new_artifacts(report: ChangeReport) -> bool:
@@ -295,6 +310,37 @@ def render_report(
     if report.skipped:
         lines += ["## Skipped, by reason", "", *(f"- {r}: {len(i):,}" for r, i in sorted(report.skipped.items())), ""]
     return "\n".join(lines)
+
+
+def render_summary(
+    current: pd.DataFrame,
+    merged: pd.DataFrame,
+    report: ChangeReport,
+    *,
+    fetched_ids: Iterable[int],
+    max_replaced_share: float,
+    problems: Sequence[str],
+    outcome: str,
+) -> str:
+    """Counts and gate results only, short enough for a pull request description."""
+    changed = {i for ids in report.updated.values() for i in ids}
+    shown = {i for column, ids in report.updated.items() if column not in DRIFT_COLUMNS for i in ids}
+    lines = [
+        f"**{outcome}**",
+        "",
+        f"- Catalog: {len(current):,} titles before, {len(merged):,} after",
+        f"- Added {len(report.added):,}, repaired {len(report.repaired):,}, updated {len(shown):,}, removed {len(report.removed):,}",
+        f"- Only score, rank, popularity or members changed: {len(changed - shown):,}",
+    ]
+    # A merge that lost titles fails its gate, and the share cannot be computed for it.
+    if set(current["anime_id"]) - set(report.removed) <= set(merged["anime_id"]):
+        replaced, matched = replaced_and_matched(current, merged, fetched_ids, report.removed)
+        share = f" ({replaced / matched:.1%})" if matched else ""
+        lines.append(
+            f"- Existing titles in the listings with a stored value replaced: {replaced:,} of {matched:,}{share}; "
+            f"the limit is {max_replaced_share:.0%}"
+        )
+    return "\n".join([*lines, *([f"- Gate FAILED: {p}" for p in problems] or ["- Catalog gates: all passed"]), ""])
 
 
 def _has_full_synopsis(rows: pd.DataFrame) -> pd.Series:

@@ -5,6 +5,8 @@ Usage (needs MAL_CLIENT_ID in the environment):
   python scripts/refresh_catalog.py                    # Linux only (WSL2 or CI): the full refresh
   python scripts/refresh_catalog.py --from-year 2017   # every season from 2017
 
+.github/workflows/catalog-refresh.yml runs it monthly, with --summary and --github-output.
+
 Steps: fetch (listings, then each row that has no title), merge, build the three synopsis artifacts, validate, swap in. Everything is built in
 a staging folder; the catalog, artifacts, manifest and report then replace the current files
 together. A failure at any step leaves the current files as they were.
@@ -45,11 +47,13 @@ from src.data.catalog_refresh import (
     artifact_problems,
     catalog_problems,
     fetch_listings,
+    is_meaningful,
     is_unchanged,
     look_up_blank_rows,
     needs_new_artifacts,
     remove_blank_rows,
     render_report,
+    render_summary,
     seasons_to_fetch,
 )
 from src.data.mal_client import MalApiError, MalClient
@@ -158,6 +162,11 @@ def apply_refresh(
     return rebuild
 
 
+def write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def refresh(args: argparse.Namespace, client: MalClient, *, root: Path, today: date, build: Builder) -> int:
     seasons = seasons_to_fetch(today, count=args.seasons, from_year=args.from_year)
     print(f"Fetching the upcoming ranking and {len(seasons)} seasons from MAL", file=sys.stderr)
@@ -180,22 +189,43 @@ def refresh(args: argparse.Namespace, client: MalClient, *, root: Path, today: d
     text = render_report(
         current, merged, rows, changes, listings=listings, cutoffs=cutoffs, problems=problems, today=today
     )
+
+    def summarize(outcome: str, *, review: bool = False) -> None:
+        if args.summary:
+            write_text(args.summary, render_summary(
+                current, merged, changes, fetched_ids=[row["anime_id"] for row in rows],
+                max_replaced_share=args.max_replaced_share, problems=problems, outcome=outcome,
+            ))
+        if args.github_output:
+            with args.github_output.open("a", encoding="utf-8") as output:
+                output.write(f"needs_review={str(review).lower()}\n")
+
     if args.dry_run or problems:
         print(text)
         if args.dry_run and args.report:
-            args.report.parent.mkdir(parents=True, exist_ok=True)
-            args.report.write_text(text, encoding="utf-8")
+            write_text(args.report, text)
         if problems:
+            summarize("Refresh stopped: a validation gate failed. Nothing was changed.")
             print("Refresh stopped: a validation gate failed. Nothing was changed.", file=sys.stderr)
             return 1
+        would = "would need a review" if is_meaningful(changes) else "has nothing to review"
+        summarize(f"Dry run: nothing was changed. A full run {would}.")
         print("Dry run: nothing was changed.", file=sys.stderr)
         return 0
     if is_unchanged(changes):
+        summarize("MAL has nothing new. Nothing was changed.")
         print("MAL has nothing new. Nothing was changed.")
         return 0
 
     report_path = args.report or root / REPORT
     rebuilt = apply_refresh(root, merged, text, report_path, rebuild=needs_new_artifacts(changes), build=build)
+    # Artifacts rebuilt without a title change repair a mismatch that is already live.
+    review = is_meaningful(changes) or rebuilt
+    summarize(
+        f"Catalog refreshed. Synopsis artifacts {'rebuilt' if rebuilt else 'unchanged'}." if review
+        else "Only scores, ranks, popularity or members moved. Nothing to review.",
+        review=review,
+    )
     print(
         f"\nCatalog refreshed: {len(changes.added)} added, {len(merged)} titles in total. "
         f"Synopsis artifacts {'rebuilt' if rebuilt else 'unchanged'}. Report: {report_path}"
@@ -225,6 +255,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--report", type=Path, help=f"where to write the report (default: {REPORT.as_posix()}; a dry run only prints it)"
     )
+    parser.add_argument("--summary", type=Path, help="also write the counts and gate results, or why the run stopped, here")
+    parser.add_argument(
+        "--github-output", type=Path, metavar="FILE",
+        help="append needs_review=true or false; false when only scores, ranks, popularity or members moved",
+    )
     args = parser.parse_args(argv)
     if args.seasons < 1:
         parser.error("--seasons must be at least 1")
@@ -249,7 +284,10 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT, build: Builder = r
         with MalClient.from_env() as client:
             return refresh(args, client, root=root, today=datetime.now(UTC).date(), build=build)
     except (MalApiError, MalRecordError, RefreshError) as exc:
-        print(f"Refresh stopped: {exc}. Nothing was changed.", file=sys.stderr)
+        message = f"Refresh stopped: {exc}. Nothing was changed."
+        if args.summary:
+            write_text(args.summary, f"**{message}**\n")
+        print(message, file=sys.stderr)
         return 1
 
 

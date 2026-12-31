@@ -1,0 +1,181 @@
+name: Catalog refresh
+
+# Reads the season listings from MyAnimeList, rebuilds the catalog and its synopsis artifacts, and
+# opens or updates one pull request on the catalog-refresh branch. It never pushes to main: the
+# owner reviews and merges, and the merge redeploys the app. Each run starts again from main and
+# overwrites that branch, so do not add commits to it. Needs the MAL_CLIENT_ID repository secret and
+# Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
+on:
+  schedule:
+    # The 5th, a few days into a new season: a season that has started but is not listed fails the run.
+    - cron: '23 5 5 * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Report what would change; open no pull request'
+        type: boolean
+        default: true
+
+concurrency:
+  group: catalog-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  PYTHONPATH: ${{ github.workspace }}
+  # A scheduled run has no inputs, so this is false there.
+  DRY_RUN: ${{ inputs.dry_run || false }}
+  BRANCH: catalog-refresh
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      # The write token is handed to the publish step only, not left where installed packages can read it.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Without the LFS filters, git add would commit the model files themselves.
+      - name: Set up LFS and list objects
+        run: |
+          git lfs install --local
+          git lfs ls-files -l | cut -d' ' -f1 | sort > .lfs-assets-id
+
+      # Same path and key as smoke.yml, so the two share a download. Saved before the refresh adds
+      # new objects to the folder.
+      - name: Restore LFS cache
+        if: env.DRY_RUN == 'false'
+        id: lfs
+        uses: actions/cache/restore@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-assets-id') }}
+
+      - name: Pull LFS objects
+        if: env.DRY_RUN == 'false'
+        run: git lfs pull
+
+      - name: Save LFS cache
+        if: env.DRY_RUN == 'false' && steps.lfs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-assets-id') }}
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-wsl-neural.txt
+
+      # One install for both files, so the test tools cannot move the versions the artifacts are
+      # built with. The neural file points pip at the CPU-only torch wheels.
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip wheel
+          pip install -r requirements-wsl-neural.txt -r requirements-dev.txt
+
+      - name: Cache the embedding model
+        if: env.DRY_RUN == 'false'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2
+
+      - name: Refresh the catalog
+        id: refresh
+        env:
+          MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
+        run: |
+          export OMP_NUM_THREADS="$(nproc)"
+          options=(--summary "$RUNNER_TEMP/summary.md" --github-output "$GITHUB_OUTPUT")
+          if [ "$DRY_RUN" = true ]; then
+            options+=(--dry-run --report "$RUNNER_TEMP/catalog_refresh.md")
+          fi
+          python scripts/refresh_catalog.py "${options[@]}"
+
+      - name: Write the run summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/summary.md" ]; then
+            cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**The run stopped before the refresh reported a result. See the log.**" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the dry-run report
+        if: always() && env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-refresh-report
+          path: ${{ runner.temp }}/catalog_refresh.md
+          if-no-files-found: ignore
+
+      # A pull request opened with the default token does not start the CI workflow, so its checks
+      # run here, on the refreshed files.
+      - name: Smoke check
+        if: steps.refresh.outputs.needs_review == 'true'
+        run: make smoke PY=python
+
+      - name: Lint with ruff
+        if: steps.refresh.outputs.needs_review == 'true'
+        run: ruff check src/ tests/ app/ --output-format=github
+
+      - name: Run tests
+        if: steps.refresh.outputs.needs_review == 'true'
+        env:
+          APP_IMPORT_LIGHT: 1
+        run: pytest -x -q --tb=short
+
+      - name: Open or update the pull request
+        if: steps.refresh.outputs.needs_review == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Catalog refresh $(date -u +%F)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BRANCH"
+          git add -A -- data/processed/anime_metadata.parquet data/processed/artifacts_manifest.json \
+            models reports/catalog_refresh.md
+          git diff --cached --name-only --diff-filter=d -- 'models/*.joblib' | while read -r file; do
+            if [ "$(git cat-file -s ":$file")" -gt 1024 ]; then
+              echo "::error::$file was staged as a full file, not an LFS pointer"
+              exit 1
+            fi
+          done
+          git commit --quiet -m "$title" -m "Made by $RUN_URL"
+
+          gh auth setup-git
+          git push --force origin "$BRANCH"
+
+          {
+            cat "$RUNNER_TEMP/summary.md"
+            echo "- Smoke check, lint and tests: passed in [this run]($RUN_URL); the CI workflow does not start for this pull request"
+            echo
+            echo "[Full report: every title added or changed]($REPO_URL/blob/$(git rev-parse HEAD)/reports/catalog_refresh.md)"
+            echo
+            echo "Merging redeploys the app. The next refresh starts from main and overwrites this branch."
+          } > "$RUNNER_TEMP/body.md"
+
+          # --head matches the branch name in forks too, and their pull requests are not ours to edit.
+          number="$(gh pr list --head "$BRANCH" --base main --state open --json number,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi

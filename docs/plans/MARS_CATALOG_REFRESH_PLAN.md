@@ -634,27 +634,43 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 
 **Checklist:**
 
-- [ ] `.github/workflows/catalog-refresh.yml`: monthly schedule plus manual run with a `dry_run`
-      input; one run at a time; minimum permissions
+- [x] `.github/workflows/catalog-refresh.yml`: monthly schedule plus manual run with a `dry_run`
+      input; one run at a time; minimum permissions. It runs on the 5th; a manual run is a dry run unless
+      `dry_run` is unticked
 - [ ] **Owner:** add the `MAL_CLIENT_ID` repository secret, and allow GitHub Actions to create pull
       requests (Settings → Actions → General)
 - [ ] CPU-only torch, with the embedding model and LFS objects cached. Set `OMP_NUM_THREADS` to the
-      runner's core count: the builder defaults to one thread, and a full encode took 9 minutes on six
-- [ ] Tests, lint, and the smoke check run inside this workflow: a pull request opened with the
+      runner's core count: the builder defaults to one thread, and a full encode took 9 minutes on six.
+      Written; the caches can only be checked on a runner. GitHub drops a cache unused for 7 days, so a
+      monthly run usually downloads again
+- [x] Tests, lint, and the smoke check run inside this workflow: a pull request opened with the
       default token does not trigger the CI workflow. They need `requirements-dev.txt`, installed without
-      moving the versions pinned in `requirements-wsl-neural.txt`
+      moving the versions pinned in `requirements-wsl-neural.txt`. One `pip install` of both files keeps every pin.
+      Checked in WSL on Python 3.11 (2026-12-31) with a real refresh of a scratch copy: all six model
+      families load, and smoke check, tests and ruff 0.17.8 pass
 - [ ] Opens or updates a single pull request. Never pushes to main. Its description holds the counts, the
       gate results and a link to `reports/catalog_refresh.md`, not the full report: GitHub allows 65,536
-      characters, and a report with 574 new titles had 52,234
-- [ ] No pull request when nothing meaningful changed; score and member drift alone does not count.
+      characters, and a report with 574 new titles had 52,234.
+      Written, and the step was run twice against a local remote with a stand-in for `gh`: one branch, one
+      pull request, main unchanged, model files stored as LFS pointers. Not yet run on GitHub
+- [x] No pull request when nothing meaningful changed; score and member drift alone does not count.
       `refresh_catalog.py` gives the workflow a signal for this, with a test: today it rewrites the
-      catalog and exits 0 for drift alone
-- [ ] A failure is visible: the run goes red, and an unknown label is named in the summary
-- [ ] Check current GitHub LFS storage and bandwidth limits against one release a month
+      catalog and exits 0 for drift alone. Added `--github-output`, which writes `needs_review`. It is also
+      true when mismatched artifacts had to be rebuilt
+- [x] A failure is visible: the run goes red, and an unknown label is named in the summary. `--summary`
+      writes the reason, with a test
+- [x] Check current GitHub LFS storage and bandwidth limits against one release a month. GitHub Free and
+      Pro include 10 GiB of each per month for the whole account; storage counts every version, and Actions
+      downloads count as bandwidth. This repository stores 0.37 GB, and a release adds about 44 MB. A
+      release downloads up to about 0.8 GB: this workflow, the smoke check after the merge and the redeploy
+- [ ] **Owner:** first runs on GitHub, once the workflow is on main and the settings above are made: a dry
+      run, then a full one. Check that the pull request opens, that its model files are LFS pointers, and
+      that the caches are saved
 - [ ] The 70% limit on replaced values is checked on the first monthly run, and the share recorded (moved from
       Task 3.2). It was set with 178 existing titles matched; a default run now matches 1,077. It needs a
-      fetch made some weeks after the backfill: on the same day's data the share is 0
-- [ ] Tests + ruff green
+      fetch made some weeks after the backfill: on the same day's data the share is 0.
+      Each run's summary and pull request now state the share (0 of 1,077 on 2026-12-31)
+- [x] Tests + ruff green
 
 ---
 
@@ -665,7 +681,7 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
 **Preflight Files:**
 
 - `docs/DATA_SOURCES.md`, `docs/data_catalog.md`, `data/README.md`, `docs/MODEL_CARD.md`,
-  `docs/WRITEUP.md`, `docs/DEPLOYMENT.md`
+  `docs/WRITEUP.md`, `docs/DEPLOYMENT.md`, `.github/workflows/catalog-refresh.yml`
 
 **Validation Commands:**
 
@@ -678,7 +694,12 @@ grep -rni "jikan" README.md docs data/README.md    # Every hit is historical or 
 - [ ] Source, terms, attribution, and refresh schedule updated; Jikan described as the original,
       discontinued source
 - [ ] `docs/DEPLOYMENT.md` names artifact families, not timestamped filenames, which every refresh would
-      make outdated
+      make outdated. It also says to expect 5 LFS files, and there are 6
+- [ ] The catalog size in `docs/MODEL_CARD.md` and `docs/data_catalog.md` is dated or replaced by a pointer to
+      `reports/catalog_refresh.md`: a refresh pull request does not edit docs, and one run on the day of the
+      backfill already added a title (Task 4.1)
+- [ ] `docs/DEPLOYMENT.md` covers the refresh workflow: the secret, the setting, LFS use, and the 60-day
+      disable of scheduled workflows, which applies to this one too
 - [ ] Runbook: review and merge a refresh, run one by hand, add a new label, roll one back
 - [ ] Model card: titles added after the ratings snapshot are recommended from content only
 - [ ] `docs/decisions.md`: closing entry with the measured before and after
