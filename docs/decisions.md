@@ -5,6 +5,78 @@ and what would change the answer. Newest first.
 
 ---
 
+## 2026-12-30 — Why titles with no ratings enter existing results
+
+**Status:** Cause found; no ranking code, weight or threshold changed. Backfill limit set by the owner
+on 2026-12-31. Source: Task 2.4 of
+[MARS_CATALOG_REFRESH_PLAN.md](plans/MARS_CATALOG_REFRESH_PLAN.md).
+
+**Context.** After Task 2.1 gave 25 titles their first neural vectors, three of them entered a
+baseline top 20. The backfill adds about 2,860 titles that also have no ratings.
+
+**Method.** Every score term was read from inside the seed pipeline for the 12 baseline seeds. The
+terms add up to the pipeline's score for every scored title.
+
+**The three titles.** "Neural" is the quality-scaled similarity term plus the similarity bonus.
+61942 and 54863 are results for Cowboy Bebop, 56009 for One Piece. The Trigun rows are for
+comparison; Trigun has ratings.
+
+| Title | Rank | Score | Similarity | Neural | Ratings (CF) | Popularity | Genre + seed coverage | Other |
+| ----- | ---: | ----: | ---------: | -----: | -----------: | ---------: | --------------------: | ----: |
+| 61942 *My Hero Academia: Vigilantes* Season 2 | 5 | 1.280 | 0.490 | 1.031 | 0 | 0 | 0.200 | 0.049 |
+| 6 *Trigun* | 2 | 1.442 | 0.392 | 0.688 | 0.364 | 0.049 | 0.300 | 0.041 |
+| 54863 *Trigun Stargaze* | 20 | 1.044 | 0.397 | 0.702 | 0 | 0 | 0.300 | 0.042 |
+| 56009 *Sentenced to Be a Hero* | 15 | 0.836 | 0.280 | 0.408 | 0 | 0 | 0.400 | 0.028 |
+
+**What lifts 61942: the neural similarity, and behind it a one-line synopsis.** The neural terms are
+81% of its score. Its whole synopsis is "Second season of Vigilante: Boku no Hero Academia
+Illegals." (59 characters), and that alone gives it a similarity of 0.490 to Cowboy Bebop. Season 1,
+which has a full synopsis, scores 0.278 against the same seed. The other two have full synopses
+(493 and 816 characters) and share all or most of the seed's genres, so they are ordinary matches.
+
+**The larger bonus for unrated titles is not the fault.** They get a coefficient of 2.5 instead of
+1.5, worth 0.240 to 61942; without it the title would be #20. But unrated titles have no ratings
+score or popularity boost, together worth about 0.29 to the rated titles near the top of the Cowboy
+Bebop list. Using 1.5 for everyone would cut unrated titles from 57 to 25 across the 12 top 20s
+(counted before banned genres are removed).
+
+**It is a single case among titles shown today, not a pattern.**
+- 61942 is the only one of the 226 results shown with a synopsis under 200 characters.
+- Short synopses usually score low: 0.09% of those under 100 characters reach a similarity of 0.40
+  to a seed, against 2.2% of those with 400 or more.
+- It can recur. About 18% of the missing titles have a synopsis under 100 characters.
+
+**Unrated titles already hold 52 of the 226 places (23%)**, from 1 in Steins;Gate to 8 in My Hero
+Academia. Neither demo profile's list has any.
+
+**Second finding: a hard cutoff also removes titles.** Only the 300 titles most similar to the seed
+are sure to be scored (`FORCE_NEURAL_TOPK`). *Dragon Ball Daima* was #14 for One Piece in the
+baseline. The new vectors moved it to 302nd by similarity, so it is no longer scored at all. With
+the cutoff at 302 it returns to #14. If the backfill fills the neighborhood in proportion to catalog
+size, 15 of the 226 results shown today fall past the cutoff the same way.
+
+**Rough size of the backfill's effect.** Scores were resampled from the 927 titles already in the
+catalog that started in 2017 or later, have 5,000+ members and no ratings. New titles per top 20:
+
+| Assumption | Average per seed, lowest to highest | Highest 95th percentile |
+| ---------- | ----------------------------------- | ----------------------- |
+| New titles score like those 927 | 3 (Steins;Gate) to 16 (My Hero Academia) | 19 |
+| All also take the 0.25 penalty for fewer than 50,000 members | 0 to 11 | 15 |
+
+The first row is likely too high: only 9% of the 927 have fewer than 50,000 members, and the missing
+titles are less popular. The estimate ignores the cutoff above. Task 3.2 measures the real effect on a
+scratch copy.
+
+**Decision (2026-12-31).** The backfill stops for owner review if any top 20 has more than 10 new titles,
+or if a new title with a synopsis under 100 characters reaches a top 10. The ranking is not fixed first:
+the scratch run will show how often one-line synopses and the cutoff matter with real data.
+
+**What would change this.** The scratch run in Task 3.2 showing several one-line-synopsis titles in the
+top 20s, or many existing titles lost to the cutoff. Either would justify a ranking fix, as its own task
+before the real refresh.
+
+---
+
 ## 2026-12-30 — Catalog metadata moves from Jikan to MAL's official API v2
 
 **Status:** Source chosen; live contract checked 2026-12-30. Source: Task 0.1 of

@@ -373,21 +373,24 @@ also have no ratings, so the cause should be known, and a limit agreed, before i
 
 ```
 python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseline.json
-# Expect: only the three entries from Task 2.1; this task changes no results
+# Expect: only the three entries from Task 2.1 and the titles they replaced; this task changes no results
 ```
 
 **Checklist:**
 
-- [ ] Score of 61942 for the Cowboy Bebop seed broken down by component, beside the titles ranked
-      around it; the component that lifts it is named
-- [ ] The same breakdown for 54863 (Cowboy Bebop) and 56009 (One Piece), to tell a pattern from a
-      single case
-- [ ] Findings recorded in `docs/decisions.md`. No weight, threshold, or ranking code changes here
-- [ ] **Owner:** set the limit for Task 3.2 in advance, such as the most new titles allowed in one top
-      20 before the backfill stops
-- [ ] **Owner:** if the cause is the ranking itself, decide whether to fix it first. The weights are
-      frozen in this plan, so a fix needs its own task
-- [ ] Tests + ruff green
+- [x] Score of 61942 for the Cowboy Bebop seed broken down by component, beside the titles ranked
+      around it; the component that lifts it is named. It is the neural similarity (81% of the score),
+      and it comes from a one-line synopsis of 59 characters
+- [x] The same breakdown for 54863 (Cowboy Bebop) and 56009 (One Piece), to tell a pattern from a
+      single case. It is a single case: those two have full synopses and matching genres
+- [x] Findings recorded in `docs/decisions.md`. No weight, threshold, or ranking code changes here
+- [x] **Owner:** set the limit for Task 3.2 in advance. Decided 2026-12-31: stop for owner review if any
+      top 20 has more than 10 new titles, or if a new title with a synopsis under 100 characters reaches
+      a top 10
+- [x] **Owner:** if the cause is the ranking itself, decide whether to fix it first. Decided 2026-12-31:
+      no fix now. If the Task 3.2 scratch run shows that one-line synopses or the 300-neighbor cutoff
+      matter, the fix gets its own task before the real refresh
+- [x] Tests + ruff green
 
 ---
 
@@ -469,7 +472,8 @@ python scripts/refresh_catalog.py --dry-run --from-year 2017
 **Preflight Files:**
 
 - `docs/catalog_refresh/baseline.json` (Task 0.2)
-- `src/app/constants.py` (quality factor and cold-start thresholds)
+- `src/app/constants.py` (quality factor, `FORCE_NEURAL_TOPK` and cold-start thresholds)
+- `docs/decisions.md` § Why titles with no ratings enter existing results
 - `tests/test_published_numbers.py`
 
 **Validation Commands:** the first runs in WSL2, the others on Windows.
@@ -489,9 +493,17 @@ python scripts/snapshot_recommendations.py --compare docs/catalog_refresh/baseli
       on about 740 rows and changes about 86 synopses, and both feed the scoring. Three
       entries already differ from the baseline because of Task 2.1: 61942 and 54863 entered
       `cowboy_bebop`, and 56009 entered `one_piece`
+- [ ] Each title that leaves a top 20 is sorted by cause: outscored, or past the 300-neighbor cutoff
+      (`FORCE_NEURAL_TOPK`) and so never scored. Task 2.4 found 56894 left `one_piece` that way, and
+      estimated 15 of the 226 results shown today are at risk
+- [ ] New titles in a top 20 with a synopsis under 100 characters are listed with their similarity. In
+      Task 2.4 such a synopsis put 61942 at #5 for Cowboy Bebop
 - [ ] Both steps run on a scratch copy before the real refresh. For the first, set `--min-members` and
       `--min-members-upcoming` to 999999999, so no title is added; for the second, use the agreed cutoffs
-- [ ] New titles in each top 20 stay within the limit set in Task 2.4
+- [ ] Limit from Task 2.4, checked on the scratch copy: stop for owner review if any top 20 has more than
+      10 new titles, or if a new title with a synopsis under 100 characters reaches a top 10
+- [ ] **Owner:** from the scratch run, decide whether one-line synopses or the 300-neighbor cutoff need a
+      ranking fix. If so, it gets its own task, done before the real refresh
 - [ ] Comparison reviewed: titles entering each top 20 make sense for the seed. If results look
       wrong, stop and report rather than adjusting ranking weights
 - [ ] Lists of 17–19 titles are expected: banned genres are removed after the list is cut to size
