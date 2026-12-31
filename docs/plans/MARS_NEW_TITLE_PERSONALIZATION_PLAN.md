@@ -84,19 +84,36 @@ python -m pytest -q tests/test_new_title_eval.py
 
 **Checklist:**
 
-- [ ] The main test hides the newest rated titles (2014–2016), because real new titles are newer than the
+- [x] The main test hides the newest rated titles (2014–2016), because real new titles are newer than the
       ratings. A second test hides random titles, to show how much the time gap matters
-- [ ] Hidden titles are split into a tuning set and a final set, with different users in each. The final set
+- [x] Hidden titles are split into a tuning set and a final set, with different users in each. The final set
       is scored once, in Task 1.3
-- [ ] Results are reported separately for hidden titles whose franchise the user already rated and for the
+- [x] Results are reported separately for hidden titles whose franchise the user already rated and for the
       rest: recommending a sequel is easier than recommending something new
-- [ ] A rating of 0 means "watched, not scored" and never counts as a dislike. State what counts as "rated
+- [x] A rating of 0 means "watched, not scored" and never counts as a dislike. State what counts as "rated
       highly", and why
-- [ ] Candidates are hidden titles only, and exclude types and genres that the app never shows
-- [ ] Metrics: NDCG@10 and recall@10 with bootstrap intervals over users, plus share of titles ever shown
-- [ ] Tests prove that hidden ratings cannot reach training, profiles or features
-- [ ] A default run takes about a minute on a stated sample of users
-- [ ] Tests + ruff green
+- [x] Candidates are hidden titles only, and exclude types and genres that the app never shows
+- [x] Metrics: NDCG@10 and recall@10 with bootstrap intervals over users, plus share of titles ever shown
+- [x] Tests prove that hidden ratings cannot reach training, profiles or features
+- [x] A default run takes about a minute on a stated sample of users
+- [x] Tests + ruff green
+
+**What was built (2026-12-31):** `src/eval/new_titles.py`, `scripts/evaluate_new_titles.py`,
+`tests/test_new_title_eval.py`.
+
+- Main test: 1,576 titles that started in 2014 or later are hidden (4 of them after 2016); 1,008 are
+  ranked, the other 568 are titles the app never shows, or promos. Each set has 504 titles.
+- **Owner decision (2026-12-31):** commercials and promo videos (CM, PV) are not ranked. The app does not
+  block them, but the catalog refresh never adds them, so no real new title is one.
+- "Rated highly" is 8 or more: "Very Good" on MAL's scale, above the average scored rating (7.8), and the
+  cutoff `reports/mf_diagnostic.md` uses. It covers 61% of scored ratings.
+- A hidden title the user watched without scoring is left out of that user's list.
+- The default run scores chance only, on 2,000 tuning users per test, in about 30 seconds.
+- NDCG uses a new function, `ndcg_at_k_all_relevant`. The existing `ndcg_at_k` gives 1.0 for a single hit at
+  rank 1 however many titles were missed. The published table is unaffected: it has one held-out title per user.
+- Franchises are inferred from titles, because the catalog has no relations data. The rule leans toward
+  linking too much, which keeps the "new franchise" group clean, but it misses renamed series
+  (*Kizumonogatari* and *Bakemonogatari*) and one-letter titles (*K*).
 
 ---
 
@@ -106,7 +123,7 @@ python -m pytest -q tests/test_new_title_eval.py
 
 **Preflight Files:**
 
-- `scripts/evaluate_new_titles.py` (Task 0.1)
+- `scripts/evaluate_new_titles.py`, `src/eval/new_titles.py` (Task 0.1)
 - `src/app/synopsis_neural_embeddings.py`, `src/app/metadata_features.py`
 
 **Validation Commands:**
@@ -122,6 +139,9 @@ python scripts/evaluate_new_titles.py --models baselines
 - [ ] Known bias stated: member counts and MAL scores are today's values, so they already reflect how hidden
       titles were received. This helps those two baselines, and any model that uses the same fields
 - [ ] Results by number of ratings in the user's profile, so the smallest useful profile is known
+- [ ] Compare each method with chance inside its own test and franchise group, never raw scores across them.
+      Seen in Task 0.1: chance NDCG@10 is 0.020 on the main test, 0.016 on the random test and 0.275 for
+      known franchises on the main test, where only about 32 titles are ranked per user
 - [ ] **Owner:** set the pass mark before any new model is run. Suggested: on the main test, NDCG@10 above
       both member count and MAL score, with the 95% interval of each paired difference above zero, and the
       same direction for titles outside franchises the user already rated
@@ -151,6 +171,10 @@ python scripts/evaluate_new_titles.py --models all --set tuning
 **Checklist:**
 
 - [ ] Rating models used here are fit without the hidden titles; the ones in `models/` have seen them
+- [ ] Cache those fits in their own folder. `load_eval_models` and `load_eval_als` would otherwise overwrite
+      the train-split models behind the published table (seen in Task 0.1)
+- [ ] State how 0 ratings are treated in each fit. FunkSVD reads them as the worst possible score, against
+      the rule in Task 0.1, but dropping them made it worse (`reports/mf_diagnostic.md`)
 - [ ] Features: genres, themes, demographics, studios, source, type and the neural synopsis vector. Missing
       values are handled explicitly; no year feature, because every new title lies outside its range
 - [ ] Start with ridge regression. Try something larger only if ridge beats simple matching
@@ -180,7 +204,7 @@ python scripts/evaluate_new_titles.py --profile <local export>    # Prints only;
 **Checklist:**
 
 - [ ] **Owner:** supply a current MAL export and name a few recent titles that were liked or disliked
-- [ ] Hide one franchise at a time, and count each franchise once
+- [ ] Hide one franchise at a time (`franchise_links` in `src/eval/new_titles.py`), and count each franchise once
 - [ ] The owner reviews a top 20 of titles without ratings and marks which look right
 - [ ] Used as a check only: nothing is tuned on it, and it cannot pass or fail the model alone
 - [ ] Nothing personal is written to the repo

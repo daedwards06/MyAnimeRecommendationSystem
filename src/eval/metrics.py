@@ -40,6 +40,19 @@ def ndcg_at_k(recommended: Sequence[int], relevant: set[int], k: int) -> float:
     return 0.0 if denom == 0 else _dcg(gains) / denom
 
 
+def ndcg_at_k_all_relevant(recommended: Sequence[int], relevant: set[int], k: int) -> float:
+    """Binary NDCG@k against the best list the user's full relevant set allows.
+
+    `ndcg_at_k` normalises by the hits it retrieved, so one hit at rank 1 scores 1.0 however many
+    relevant items were missed. The two agree when a user has a single relevant item, which is the
+    protocol behind the published table; with several, only this one penalises misses.
+    """
+    if not relevant or k <= 0:
+        return 0.0
+    gains = [1.0 if i in relevant else 0.0 for i in recommended[:k]]
+    return _dcg(gains) / _dcg([1.0] * min(k, len(relevant)))
+
+
 def ndcg_at_k_graded(
     ranked_list: Sequence[int],
     item_ratings: dict[int, float],
