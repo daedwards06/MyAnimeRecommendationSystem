@@ -134,18 +134,52 @@ python scripts/evaluate_new_titles.py --models baselines
 
 **Checklist:**
 
-- [ ] Baselines: random, member count, MAL score, and simple matching (synopsis, genres + themes, and both
+- [x] Baselines: random, member count, MAL score, and simple matching (synopsis, genres + themes, and both
       with MAL score)
-- [ ] Known bias stated: member counts and MAL scores are today's values, so they already reflect how hidden
+- [x] Known bias stated: member counts and MAL scores are today's values, so they already reflect how hidden
       titles were received. This helps those two baselines, and any model that uses the same fields
-- [ ] Results by number of ratings in the user's profile, so the smallest useful profile is known
-- [ ] Compare each method with chance inside its own test and franchise group, never raw scores across them.
+- [x] Results by number of ratings in the user's profile, so the smallest useful profile is known
+- [x] Compare each method with chance inside its own test and franchise group, never raw scores across them.
       Seen in Task 0.1: chance NDCG@10 is 0.020 on the main test, 0.016 on the random test and 0.275 for
       known franchises on the main test, where only about 32 titles are ranked per user
-- [ ] **Owner:** set the pass mark before any new model is run. Suggested: on the main test, NDCG@10 above
-      both member count and MAL score, with the 95% interval of each paired difference above zero, and the
-      same direction for titles outside franchises the user already rated
-- [ ] Tests + ruff green
+- [x] **Owner:** set the pass mark before any new model is run (below)
+- [x] Tests + ruff green
+
+**Pass mark (owner decision, 2027-01-01, before any new model was run).** On the main test's final set, NDCG@10
+must beat both of these, with the 95% interval of each paired difference above zero:
+
+1. All titles: synopsis + genres + themes + member count (`matching+member_count`; 0.290 on the tuning set).
+2. New franchises: member count alone (`member_count`; 0.296 on the tuning set).
+
+The first suggestion was member count and MAL score overall, and only the same direction for new franchises. It
+was too easy: simple matching with member count already passes its overall part. A model that is only good at
+finding sequels fails this mark.
+
+**What was measured (2026-12-31):** `src/eval/new_title_baselines.py`; tuning set, 2,000 users per test, 76
+seconds. NDCG@10; compare only within a column.
+
+| Method | Newest: all | Newest: new franchises | Random: all | Random: new franchises |
+| ------ | ----------: | ---------------------: | ----------: | ---------------------: |
+| Random | 0.018 | 0.016 | 0.015 | 0.016 |
+| MAL score | 0.091 | 0.105 | 0.195 | 0.241 |
+| Genres + themes | 0.100 | 0.069 | 0.115 | 0.050 |
+| Synopsis | 0.122 | 0.059 | 0.184 | 0.077 |
+| Synopsis + genres + themes + MAL score | 0.204 | 0.136 | 0.282 | 0.145 |
+| Member count | 0.262 | 0.296 | 0.267 | 0.275 |
+| Synopsis + genres + themes + member count | 0.290 | 0.295 | 0.344 | 0.304 |
+
+- Member count is by far the strongest single method. No matching method without it comes close on the main test.
+- The last row was added to the planned baselines. It beats member count on the main test (+0.028 [+0.022,
+  +0.035]) but not for new franchises (-0.002 [-0.009, +0.005]): there, simple matching mostly finds sequels.
+- Matching uses the 5 most similar titles rated highly. Averaging over every highly rated title was mostly
+  weaker; this was chosen on 1,000 tuning users per test.
+- **Smallest useful profile:** none found. Matching beats chance in every band, including 1-4 scored titles, and
+  adds most to member count for small profiles (+0.104 at 1-4 titles, nothing clear from 100 up). In new
+  franchises it adds little at any size, and lowers the result slightly from 100 titles up.
+- The member count bias matters less in use than in this test: only 318 of the 4,224 aired titles without
+  ratings started in the last 12 months. The rest have had time to collect members.
+- Chance differs slightly from Task 0.1 (0.018, 0.015 and 0.269) because each user is now scored once for all
+  franchise groups.
 
 ---
 
@@ -181,6 +215,12 @@ python scripts/evaluate_new_titles.py --models all --set tuning
 - [ ] Predict both FunkSVD and implicit ALS item factors: ALS was the more accurate model offline
 - [ ] Titles with few ratings count for less in training, because their factors are noisy
 - [ ] Report with and without MAL score and member count, to show what personalization itself adds
+- [ ] Compare a version that reads member count with "matching+member_count", not only with member count: simple
+      matching already beats member count on the main test (seen in Task 0.2)
+- [ ] Repeat the profile-size table for the model. Task 0.2 found no smallest useful profile for simple matching,
+      and Task 2.2 needs that number for the model that ships
+- [ ] Round scores before ranking, so that titles with identical features tie exactly. In Task 0.2, rounding noise
+      ordered them and changed results with the number of CPU threads
 - [ ] All choices are made on the tuning set only
 - [ ] Tests + ruff green
 
@@ -229,6 +269,11 @@ python scripts/evaluate_new_titles.py --models all --set final
 **Checklist:**
 
 - [ ] The final set is scored once, with the settings chosen on the tuning set
+- [ ] Both parts of the pass mark in Task 0.2 are checked; meeting only one is not a pass
+- [ ] Fallback (owner decision, 2027-01-01): if only the first part (all titles) is met, "New for you" still stops,
+      and the **Owner** may consider a separate row of unrated titles from franchises the user already watched,
+      labelled as such. It would get its own plan entry, and a plain "same franchise, not on the list" rule is
+      tested before any model
 - [ ] `reports/new_title_evaluation.md`: every method, including those that failed
 - [ ] `docs/decisions.md`: dated entry with the result against the pass mark
 - [ ] **Owner:** ship or stop. If it does not pass, Phases 2 and 3 are not started
@@ -282,7 +327,7 @@ streamlit run app/main.py
 
 **Checklist:**
 
-- [ ] Shown only in Personalized, and only for profiles at or above the smallest useful size from Task 0.2
+- [ ] Shown only in Personalized, and only for profiles at or above the smallest useful size from Task 1.1
 - [ ] Holds titles without ratings that have aired, are not on the user's list, and pass the app's filters
 - [ ] At most one title per franchise
 - [ ] Each card gives a plain reason drawn from what the model used; no probability and no /10 score

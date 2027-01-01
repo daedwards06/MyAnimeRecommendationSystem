@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import numpy as np
 import pandas as pd
@@ -21,7 +22,7 @@ from src.app.constants import FRANCHISE_STRONG_MATCH_MIN_SEED_LEN
 from src.app.franchise_cap import _normalize_phrase
 from src.app.quality_filters import BLACKLIST_IDS, build_ranked_candidate_hygiene_exclude_ids
 from src.app.scoring_pipeline import _BANNED_DISPLAY_GENRES_LOWER, _parse_genres_to_lower_set, _title_tokens
-from src.eval.bootstrap import bootstrap_mean_ci
+from src.eval.bootstrap import bootstrap_mean_ci, paired_bootstrap_diff_ci
 from src.eval.metrics import ndcg_at_k_all_relevant, recall_at_k
 from src.eval.splits import sample_user_ids
 from src.models.constants import RANDOM_SEED
@@ -36,6 +37,8 @@ PROMO_TYPES = ("CM", "PV")
 TESTS = ("newest", "random")
 SETS = ("tuning", "final")
 BUCKETS = ("all", "known_franchise", "new_franchise")
+# Lower bounds of the profile-size bands, in scored titles.
+PROFILE_BANDS = (1, 5, 10, 20, 50, 100, 200)
 
 # The only metadata a model may read. Columns derived from the ratings table (num_ratings,
 # mean_rating, popularity) would leak hidden ratings; the air date is left out because every
@@ -59,12 +62,14 @@ class TitleSplit:
     """Set name -> hidden titles ranked for that set's users."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class ModelInputs:
-    """Everything a model may be fit on."""
+    """Everything a model may be fit on. Compared by identity, so a scorer built from it can be cached."""
 
     train: pd.DataFrame
     metadata: pd.DataFrame
+    synopsis_vectors: np.ndarray | None = None
+    """Aligned to `metadata` rows; zeros where a title has no synopsis."""
 
 
 @dataclass(frozen=True)
@@ -138,8 +143,27 @@ def visible_rows(interactions: pd.DataFrame, split: TitleSplit) -> pd.DataFrame:
     return interactions[~interactions["anime_id"].isin(split.masked)]
 
 
-def build_model_inputs(visible: pd.DataFrame, metadata: pd.DataFrame) -> ModelInputs:
-    return ModelInputs(train=visible, metadata=metadata[list(FEATURE_COLUMNS)].reset_index(drop=True))
+def build_model_inputs(
+    visible: pd.DataFrame,
+    metadata: pd.DataFrame,
+    synopsis_vectors: np.ndarray | None = None,
+) -> ModelInputs:
+    if synopsis_vectors is not None and len(synopsis_vectors) != len(metadata):
+        raise ValueError(f"{len(synopsis_vectors)} synopsis vectors for {len(metadata)} titles")
+    return ModelInputs(
+        train=visible,
+        metadata=metadata[list(FEATURE_COLUMNS)].reset_index(drop=True),
+        synopsis_vectors=synopsis_vectors,
+    )
+
+
+def align_vectors(anime_ids: Iterable[int], vectors: np.ndarray, id_to_row: dict[int, int]) -> np.ndarray:
+    """Reorder an artifact's rows to match `anime_ids`; titles it lacks get zeros."""
+    ids = [int(a) for a in anime_ids]
+    out = np.zeros((len(ids), vectors.shape[1]), dtype=np.float32)
+    present = [i for i, a in enumerate(ids) if a in id_to_row]
+    out[present] = vectors[[id_to_row[ids[i]] for i in present]]
+    return out
 
 
 def build_profiles(visible: pd.DataFrame, user_ids: Iterable[int]) -> dict[int, Profile]:
@@ -248,34 +272,91 @@ def build_cases(
     return cases
 
 
-def rank(scorer: Scorer, profile: Profile, candidates: np.ndarray, k: int, seed: int = RANDOM_SEED) -> list[int]:
-    """Top k by score. Ties are broken at random: ID order would favour older, better-known titles."""
-    ids = np.random.default_rng([seed, profile.user_id]).permutation(candidates)
+def _checked_scores(scorer: Scorer, profile: Profile, ids: np.ndarray) -> np.ndarray:
     scores = np.asarray(scorer(profile, ids), dtype=np.float64)
     if scores.shape != ids.shape:
         raise ValueError(f"scorer returned shape {scores.shape} for {ids.shape} candidates")
+    return scores
+
+
+def rank(scorer: Scorer, profile: Profile, candidates: np.ndarray, k: int, seed: int = RANDOM_SEED) -> list[int]:
+    """Top k by score. Ties are broken at random: ID order would favour older, better-known titles."""
+    ids = np.random.default_rng([seed, profile.user_id]).permutation(candidates)
+    scores = _checked_scores(scorer, profile, ids)
     scores = np.where(np.isnan(scores), -np.inf, scores)
     return ids[np.argsort(-scores, kind="stable")[:k]].tolist()
 
 
-def evaluate(scorer: Scorer, cases: list[EvalCase], n_candidates: int, k: int = 10) -> pd.DataFrame:
-    """One row per franchise bucket, over the users with a highly rated title in that bucket."""
+def score_users(scorer: Scorer, cases: list[EvalCase], k: int = 10) -> pd.DataFrame:
+    """One row per user and franchise bucket, for users with a highly rated title in that bucket.
+
+    Each user's titles are scored once, together; a bucket ranks its own titles by those scores.
+    """
+    out = []
+    for c in cases:
+        everything = np.sort(c.candidates["all"])
+        scores = _checked_scores(scorer, c.profile, everything)
+        for bucket in BUCKETS:
+            relevant = c.relevant[bucket]
+            if not relevant:
+                continue
+            shown = rank(lambda _p, ids, e=everything, s=scores: s[np.searchsorted(e, ids)],
+                         c.profile, c.candidates[bucket], k)
+            out.append({
+                "bucket": bucket,
+                "user_id": c.profile.user_id,
+                "profile_size": len(c.profile.ratings),
+                "titles_ranked": len(c.candidates[bucket]),
+                "relevant": len(relevant),
+                f"ndcg@{k}": ndcg_at_k_all_relevant(shown, relevant, k),
+                f"recall@{k}": recall_at_k(shown, relevant, k),
+                "shown": shown,
+            })
+    return pd.DataFrame(out)
+
+
+def summarise(per_user: pd.DataFrame, n_candidates: int, k: int = 10) -> pd.DataFrame:
+    """One row per franchise bucket, with 95% intervals over users."""
     out = []
     for bucket in BUCKETS:
-        scored = [c for c in cases if c.relevant[bucket]]
-        if not scored:
+        group = per_user[per_user["bucket"] == bucket]
+        if group.empty:
             continue
-        lists = [rank(scorer, c.profile, c.candidates[bucket], k) for c in scored]
-        ndcg = [ndcg_at_k_all_relevant(r, c.relevant[bucket], k) for r, c in zip(lists, scored)]
-        recall = [recall_at_k(r, c.relevant[bucket], k) for r, c in zip(lists, scored)]
-        row = {"bucket": bucket, "users": len(scored)}
-        row["titles_ranked"] = float(np.mean([len(c.candidates[bucket]) for c in scored]))
-        row["relevant"] = float(np.mean([len(c.relevant[bucket]) for c in scored]))
-        for name, values in ((f"ndcg@{k}", ndcg), (f"recall@{k}", recall)):
-            row[name], row[f"{name}_low"], row[f"{name}_high"] = bootstrap_mean_ci(values)
-        row["share_shown"] = len({a for r in lists for a in r}) / n_candidates
+        row = {"bucket": bucket, "users": len(group)}
+        row["titles_ranked"], row["relevant"] = group["titles_ranked"].mean(), group["relevant"].mean()
+        for name in (f"ndcg@{k}", f"recall@{k}"):
+            row[name], row[f"{name}_low"], row[f"{name}_high"] = bootstrap_mean_ci(group[name].to_numpy())
+        row["share_shown"] = len({a for shown in group["shown"] for a in shown}) / n_candidates
         out.append(row)
     return pd.DataFrame(out)
+
+
+def evaluate(scorer: Scorer, cases: list[EvalCase], n_candidates: int, k: int = 10) -> pd.DataFrame:
+    return summarise(score_users(scorer, cases, k), n_candidates, k)
+
+
+def paired_difference(a: pd.DataFrame, b: pd.DataFrame, metric: str) -> tuple[float, float, float]:
+    """Mean of a - b with its 95% interval, over the same users in the same order."""
+    keys = ["bucket", "user_id"]
+    if a[keys].to_numpy().tolist() != b[keys].to_numpy().tolist():
+        raise ValueError("the two methods were not scored on the same users")
+    return paired_bootstrap_diff_ci(a[metric].to_numpy(), b[metric].to_numpy())
+
+
+def profile_band(sizes: pd.Series) -> pd.Series:
+    """Label each profile size with its band, such as "10-19"."""
+    labels = [f"{a}-{b - 1}" for a, b in pairwise(PROFILE_BANDS)] + [f"{PROFILE_BANDS[-1]}+"]
+    return pd.cut(sizes, [*PROFILE_BANDS, np.inf], right=False, labels=labels)
+
+
+def sample_by_profile_size(sizes: pd.Series, n_per_band: int, seed: int = RANDOM_SEED) -> list[int]:
+    """Up to `n_per_band` users from each band. A plain sample holds too few small profiles to judge them.
+
+    `sizes` maps user ID to the number of scored visible titles.
+    """
+    bands = profile_band(sizes)
+    return sorted(u for band in bands.cat.categories
+                  for u in sample_user_ids(sizes.index[bands == band].tolist(), n_per_band, seed))
 
 
 def sample_cohort(user_ids: list[int], n: int, seed: int = RANDOM_SEED) -> list[int]:
